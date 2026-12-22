@@ -1,0 +1,173 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum WorkMode {
+  remote
+  onsite
+  hybrid
+}
+
+enum RoleStatus {
+  draft
+  open
+  closed
+}
+
+enum CandidateSource {
+  inbound
+  invite_manual
+  poc
+}
+
+enum InterviewStatus {
+  scheduled
+  consented
+  in_progress
+  completed
+  aborted
+  expired
+}
+
+model User {
+  id           String   @id @default(cuid())
+  email        String   @unique
+  name         String
+  passwordHash String
+  createdAt    DateTime @default(now())
+  roles        Role[]
+}
+
+model Role {
+  id        String     @id @default(cuid())
+  ownerId   String
+  owner     User       @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  title     String
+  workMode  WorkMode
+  location  String
+  slug      String     @unique
+  status    RoleStatus @default(draft)
+  createdAt DateTime   @default(now())
+  updatedAt DateTime   @updatedAt
+
+  idealProfile  IdealProfile?
+  compBenchmark CompBenchmark?
+  candidates    Candidate[]
+  sessions      InterviewSession[]
+}
+
+model IdealProfile {
+  id                  String @id @default(cuid())
+  roleId              String @unique
+  role                Role   @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  mustHavesJson       Json
+  redFlagsJson        Json
+  rubricJson          Json
+  interviewScriptJson Json
+}
+
+model CompBenchmark {
+  id               String  @id @default(cuid())
+  roleId           String  @unique
+  role             Role    @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  baseMin          Int?
+  baseMax          Int?
+  currency         String  @default("PKR")
+  commissionNotes  String?
+  perksJson        Json
+  sourcesJson      Json
+  isEstimate       Boolean @default(true)
+}
+
+model Candidate {
+  id                 String          @id @default(cuid())
+  roleId             String
+  role               Role            @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  name               String
+  email              String
+  linkedinUrl        String?
+  cvFileUrl          String?
+  parsedProfileJson  Json?
+  fitScore           Int?
+  source             CandidateSource @default(inbound)
+  consentAt          DateTime?
+  createdAt          DateTime        @default(now())
+  sessions           InterviewSession[]
+  schedules          InterviewSchedule[]
+}
+
+model InterviewSchedule {
+  id           String          @id @default(cuid())
+  candidateId  String
+  candidate    Candidate       @relation(fields: [candidateId], references: [id], onDelete: Cascade)
+  scheduledAt  DateTime
+  timezone     String
+  reminderSent Boolean         @default(false)
+  status       InterviewStatus @default(scheduled)
+}
+
+model InterviewSession {
+  id             String          @id @default(cuid())
+  candidateId    String
+  candidate      Candidate       @relation(fields: [candidateId], references: [id], onDelete: Cascade)
+  roleId         String
+  role           Role            @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  audioUrl       String?
+  transcriptJson Json?
+  durationSec    Int?
+  status         InterviewStatus @default(consented)
+  openaiCallId   String?
+  startedAt      DateTime?
+  endedAt        DateTime?
+  createdAt      DateTime        @default(now())
+  score          InterviewScore?
+  cost           InterviewCost?
+  events         InterviewEvent[]
+}
+
+model InterviewScore {
+  id                  String           @id @default(cuid())
+  sessionId           String           @unique
+  session             InterviewSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  totalScore          Int?
+  categoryScoresJson  Json?
+  redFlagsJson        Json?
+  highlightsJson      Json?
+  apiCostUsd          Decimal?         @db.Decimal(10, 6)
+}
+
+model InterviewCost {
+  id                 String           @id @default(cuid())
+  interviewSessionId String           @unique
+  session            InterviewSession @relation(fields: [interviewSessionId], references: [id], onDelete: Cascade)
+  model              String
+  inputTokens        Int              @default(0)
+  outputTokens       Int              @default(0)
+  cachedTokens       Int              @default(0)
+  audioSeconds       Int              @default(0)
+  costUsd            Decimal          @db.Decimal(10, 6)
+  rawUsageJson       Json?
+  createdAt          DateTime         @default(now())
+}
+
+model InterviewEvent {
+  id        String           @id @default(cuid())
+  sessionId String
+  session   InterviewSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  type      String
+  payloadJson Json?
+  createdAt DateTime         @default(now())
+}
+
+model AuditLog {
+  id        String   @id @default(cuid())
+  actor     String
+  action    String
+  entity    String
+  createdAt DateTime @default(now())
+}

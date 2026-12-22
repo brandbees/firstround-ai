@@ -1,0 +1,402 @@
+"use client";
+
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Button } from "@/components/ui/button";
+import { addUsage, costUsd, emptyUsage, type UsageTotals } from "@/lib/cost";
+
+type Line = { role: "candidate" | "interviewer"; text: string };
+
+function formatTime(total: number) {
+  const m = Math.floor(total / 60)
+    .toString()
+    .padStart(2, "0");
+  const s = Math.floor(total % 60)
+    .toString()
+    .padStart(2, "0");
+  return `${m}:${s}`;
+}
+
+function formatCap(total: number) {
+  const m = Math.floor(total / 60);
+  const s = Math.floor(total % 60)
+    .toString()
+    .padStart(2, "0");
+  return `${m}:${s}`;
+}
+
+export function VoiceRoom({ capSeconds }: { capSeconds: number }) {
+  const [consent, setConsent] = useState(false);
+  const [status, setStatus] = useState<"idle" | "connecting" | "live" | "ended" | "error">("idle");
+  const [error, setError] = useState<string | null>(null);
+  const [elapsed, setElapsed] = useState(0);
+  const [lines, setLines] = useState<Line[]>([]);
+  const [result, setResult] = useState<{ durationSec: number; costUsd: number } | null>(null);
+
+  const pcRef = useRef<RTCPeerConnection | null>(null);
+  const dcRef = useRef<RTCDataChannel | null>(null);
+  const micRef = useRef<MediaStream | null>(null);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const sessionIdRef = useRef<string | null>(null);
+  const usageRef = useRef<UsageTotals>(emptyUsage());
+  const linesRef = useRef<Line[]>([]);
+  const startedAtRef = useRef<number | null>(null);
+  const endingRef = useRef(false);
+  const abortRef = useRef(false);
+  const recorderRef = useRef<MediaRecorder | null>(null);
+  const chunksRef = useRef<Blob[]>([]);
+  const mixRef = useRef<AudioContext | null>(null);
+  const mixDestRef = useRef<MediaStreamAudioDestinationNode | null>(null);
+  const connectStartedRef = useRef<number | null>(null);
+  const connectMsRef = useRef<number | null>(null);
+
+  const remaining = Math.max(capSeconds - elapsed, 0);
+  const liveCost = useMemo(() => costUsd("gpt-realtime-2.1-mini", usageRef.current), [lines, elapsed]);
+  const transcriptRef = useRef<HTMLDivElement | null>(null);
+  const capLabel = formatCap(capSeconds);
+
+  useEffect(() => {
+    const pane = transcriptRef.current;
+    if (!pane) return;
+    pane.scrollTop = pane.scrollHeight;
+  }, [lines]);
+
+  useEffect(() => {
+    return () => {
+      void stopRecorder();
+      stopMedia();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (status !== "live") return;
+    const id = window.setInterval(() => {
+      if (!startedAtRef.current) return;
+      const next = Math.floor((Date.now() - startedAtRef.current) / 1000);
+      setElapsed(next);
+      if (next >= capSeconds) {
+        void endCall("cap");
+      }
+    }, 250);
+    return () => window.clearInterval(id);
+  }, [status, capSeconds]);
+
+  function pushLine(role: Line["role"], text: string) {
+    const clean = text.trim();
+    if (!clean) return;
+    const next = [...linesRef.current, { role, text: clean }];
+    linesRef.current = next;
+    setLines(next);
+  }
+
+  function deviceKind() {
+    return /Mobi|Android|iPhone|iPad/i.test(navigator.userAgent) ? "phone" : "laptop";
+  }
+
+  function pickMime() {
+    const types = ["audio/webm;codecs=opus", "audio/webm", "audio/mp4"];
+    return types.find((type) => MediaRecorder.isTypeSupported(type)) ?? "";
+  }
+
+  async function startRecorder(mic: MediaStream) {
+    const ctx = new AudioContext();
+    if (ctx.state === "suspended") await ctx.resume();
+    const dest = ctx.createMediaStreamDestination();
+    ctx.createMediaStreamSource(mic).connect(dest);
+    mixRef.current = ctx;
+    mixDestRef.current = dest;
+    chunksRef.current = [];
+    const mime = pickMime();
+    const recorder = mime ? new MediaRecorder(dest.stream, { mimeType: mime }) : new MediaRecorder(dest.stream);
+    recorder.ondataavailable = (event) => {
+      if (event.data.size > 0) chunksRef.current.push(event.data);
+    };
+    recorder.start(1000);
+    recorderRef.current = recorder;
+  }
+
+  function stopRecorder() {
+    const recorder = recorderRef.current;
+    if (!recorder || recorder.state === "inactive") {
+      mixRef.current?.close().catch(() => undefined);
+      mixRef.current = null;
+      mixDestRef.current = null;
+      recorderRef.current = null;
+      return Promise.resolve<Blob | null>(null);
+    }
+
+    return new Promise<Blob | null>((resolve) => {
+      recorder.onstop = () => {
+        const type = recorder.mimeType || "audio/webm";
+        const blob = chunksRef.current.length ? new Blob(chunksRef.current, { type }) : null;
+        mixRef.current?.close().catch(() => undefined);
+        mixRef.current = null;
+        mixDestRef.current = null;
+        recorderRef.current = null;
+        chunksRef.current = [];
+        resolve(blob);
+      };
+      recorder.stop();
+    });
+  }
+
+  function stopMedia() {
+    dcRef.current?.close();
+    pcRef.current?.close();
+    micRef.current?.getTracks().forEach((track) => track.stop());
+    if (audioRef.current) audioRef.current.srcObject = null;
+    dcRef.current = null;
+    pcRef.current = null;
+    micRef.current = null;
+  }
+
+  async function startCall() {
+    setError(null);
+    setResult(null);
+    setLines([]);
+    linesRef.current = [];
+    usageRef.current = emptyUsage();
+    endingRef.current = false;
+    abortRef.current = false;
+    connectStartedRef.current = Date.now();
+    connectMsRef.current = null;
+    setStatus("connecting");
+
+    try {
+      const mic = await navigator.mediaDevices.getUserMedia({ audio: true });
+      if (abortRef.current) {
+        mic.getTracks().forEach((track) => track.stop());
+        return;
+      }
+      micRef.current = mic;
+      await startRecorder(mic);
+
+      const pc = new RTCPeerConnection();
+      pcRef.current = pc;
+
+      const audio = new Audio();
+      audio.autoplay = true;
+      audioRef.current = audio;
+      pc.ontrack = (event) => {
+        audio.srcObject = event.streams[0];
+        const dest = mixDestRef.current;
+        const ctx = mixRef.current;
+        if (ctx && dest) {
+          ctx.createMediaStreamSource(event.streams[0]).connect(dest);
+        }
+      };
+
+      mic.getTracks().forEach((track) => pc.addTrack(track, mic));
+
+      const dc = pc.createDataChannel("oai-events");
+      dcRef.current = dc;
+      dc.onmessage = (event) => {
+        const payload = JSON.parse(event.data) as Record<string, unknown>;
+        handleEvent(payload);
+      };
+
+      const offer = await pc.createOffer();
+      await pc.setLocalDescription(offer);
+
+      const response = await fetch("/api/realtime/session", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ sdp: offer.sdp, consent: true }),
+      });
+      const data = (await response.json()) as {
+        sessionId?: string;
+        sdp?: string;
+        error?: string;
+      };
+      if (!response.ok || !data.sdp || !data.sessionId) {
+        throw new Error(data.error ?? "Could not start the call");
+      }
+
+      sessionIdRef.current = data.sessionId;
+      await pc.setRemoteDescription({ type: "answer", sdp: data.sdp });
+      startedAtRef.current = Date.now();
+      connectMsRef.current = connectStartedRef.current ? Date.now() - connectStartedRef.current : null;
+      setElapsed(0);
+      setStatus("live");
+    } catch (err) {
+      await stopRecorder();
+      stopMedia();
+      const message =
+        err instanceof DOMException && err.name === "NotAllowedError"
+          ? "Microphone access was blocked. Allow the mic, then start again."
+          : err instanceof Error
+            ? err.message
+            : "Could not start the call";
+      setError(message);
+      setStatus("error");
+    }
+  }
+
+  function handleEvent(payload: Record<string, unknown>) {
+    const type = String(payload.type ?? "");
+
+    if (type === "conversation.item.input_audio_transcription.completed") {
+      pushLine("candidate", String(payload.transcript ?? ""));
+      const usage = payload.usage as { seconds?: number } | undefined;
+      if (usage?.seconds) {
+        usageRef.current = {
+          ...usageRef.current,
+          transcriptionSeconds: usageRef.current.transcriptionSeconds + usage.seconds,
+        };
+      }
+    }
+
+    if (type === "response.output_audio_transcript.done") {
+      pushLine("interviewer", String(payload.transcript ?? ""));
+    }
+
+    if (type === "response.done") {
+      const response = payload.response as { usage?: unknown } | undefined;
+      usageRef.current = addUsage(usageRef.current, response?.usage);
+    }
+  }
+
+  async function endCall(reason: "user" | "cap" | "error") {
+    if (endingRef.current) return;
+    endingRef.current = true;
+    abortRef.current = true;
+    const blob = await stopRecorder();
+    stopMedia();
+
+    const sessionId = sessionIdRef.current;
+    if (!sessionId) {
+      setStatus("ended");
+      return;
+    }
+
+    if (blob) {
+      const form = new FormData();
+      form.set("sessionId", sessionId);
+      form.set("audio", blob, `call.${blob.type.includes("mp4") ? "m4a" : "webm"}`);
+      await fetch("/api/realtime/audio", { method: "POST", body: form }).catch(() => undefined);
+    }
+
+    const response = await fetch("/api/realtime/complete", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        sessionId,
+        transcript: linesRef.current,
+        usage: usageRef.current,
+        endedReason: reason,
+        measure: {
+          connectMs: connectMsRef.current,
+          device: deviceKind(),
+          userAgent: navigator.userAgent,
+          viewport: `${window.innerWidth}x${window.innerHeight}`,
+        },
+      }),
+    });
+    const data = (await response.json()) as { durationSec?: number; costUsd?: number };
+    setResult({
+      durationSec: data.durationSec ?? elapsed,
+      costUsd: data.costUsd ?? liveCost,
+    });
+    setStatus("ended");
+  }
+
+  const statusLabel =
+    status === "live"
+      ? "Call in progress"
+      : status === "connecting"
+        ? "Connecting the mic"
+        : status === "ended"
+          ? "Call finished"
+          : status === "error"
+            ? "Could not start"
+            : "Ready to start";
+
+  const helpText =
+    status === "live"
+      ? "Speak normally. The call ends when time runs out, or when you press End call."
+      : status === "connecting"
+        ? "Allow the microphone if the browser asks."
+        : status === "ended"
+          ? result
+            ? `This call lasted ${result.durationSec} seconds.`
+            : "The call has ended."
+          : status === "error"
+            ? "Fix the problem below, then start again."
+            : `This call lasts ${capLabel}. Check the box, then start.`;
+
+  return (
+    <div className="grid gap-6 lg:grid-cols-[minmax(0,420px)_minmax(0,1fr)]">
+      <section className="rounded-xl border border-border bg-surface p-6 md:p-8">
+        <h1 className="text-[36px] font-semibold leading-[44px] md:text-[40px] md:leading-[48px]">Head of Sales</h1>
+        <p className="mt-2 text-[18px] leading-7 text-text">Short voice screen</p>
+
+        <p className="mt-8 text-[18px] font-medium leading-7 text-accent">{statusLabel}</p>
+        <p className="mt-6 text-[64px] font-semibold leading-none tabular-nums text-text md:text-[72px]">
+          {formatTime(status === "ended" ? 0 : remaining)}
+        </p>
+        <p className="mt-3 text-[18px] leading-7 text-text">Time left</p>
+        <p className="mt-4 text-[18px] leading-7 text-text">{helpText}</p>
+
+        {status === "idle" || status === "error" || status === "ended" ? (
+          <label className="mt-8 flex cursor-pointer items-start gap-3 text-[18px] leading-7 text-text">
+            <input
+              type="checkbox"
+              checked={consent}
+              onChange={(event) => setConsent(event.target.checked)}
+              className="mt-1.5 h-5 w-5 cursor-pointer"
+            />
+            I agree to mic use and a saved recording and transcript
+          </label>
+        ) : null}
+
+        {error ? <p className="mt-4 text-[18px] leading-7 text-danger">{error}</p> : null}
+
+        <div className="mt-6">
+          {status === "live" || status === "connecting" ? (
+            <Button type="button" variant="secondary" onClick={() => void endCall("user")} className="w-full">
+              End call
+            </Button>
+          ) : (
+            <Button type="button" disabled={!consent} onClick={() => void startCall()} className="w-full">
+              {status === "ended" ? "Start another call" : "Start call"}
+            </Button>
+          )}
+        </div>
+      </section>
+
+      <section className="flex h-[520px] max-h-[520px] flex-col overflow-hidden rounded-xl border border-border bg-surface p-6 md:p-8">
+        <h2 className="shrink-0 text-[24px] font-semibold leading-8">Conversation</h2>
+        <div ref={transcriptRef} className="mt-4 min-h-0 flex-1 overflow-y-auto">
+          {lines.length === 0 ? (
+            <p className="text-[18px] leading-7 text-text">
+              {status === "live" || status === "connecting"
+                ? "Waiting for speech."
+                : "What you and the interviewer say will show here."}
+            </p>
+          ) : (
+            <ol className="flex min-h-full flex-col justify-end gap-3">
+              {lines.map((line, index) => {
+                const mine = line.role === "candidate";
+                return (
+                  <li key={`${line.role}-${index}`} className={`flex ${mine ? "justify-end" : "justify-start"}`}>
+                    <div
+                      className={`max-w-[78%] px-4 py-3 ${
+                        mine
+                          ? "rounded-2xl rounded-br-md bg-accent text-accent-ink"
+                          : "rounded-2xl rounded-bl-md border border-border bg-bg text-text"
+                      }`}
+                    >
+                      <p className={`text-[14px] font-medium leading-5 ${mine ? "text-accent-ink" : "text-text"}`}>
+                        {mine ? "You" : "Interviewer"}
+                      </p>
+                      <p className="mt-1 text-[18px] leading-7">{line.text}</p>
+                    </div>
+                  </li>
+                );
+              })}
+            </ol>
+          )}
+        </div>
+      </section>
+    </div>
+  );
+}
