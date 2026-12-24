@@ -4,6 +4,7 @@ COPY package.json package-lock.json prisma.config.ts ./
 COPY prisma ./prisma
 ENV DATABASE_URL=postgresql://firstround:firstround@db:5432/firstround
 RUN npm ci
+RUN npm install --no-save @next/swc-linux-x64-musl@16.5.3
 
 FROM node:24-alpine AS builder
 WORKDIR /app
@@ -23,6 +24,6 @@ COPY --from=builder /app/public ./public
 COPY --from=builder /app/prisma ./prisma
 COPY --from=builder /app/prisma.config.ts ./prisma.config.ts
 COPY --from=builder /app/src/generated ./src/generated
-RUN mkdir -p /app/data/audio
+RUN mkdir -p /app/data/audio /app/data/cv
 EXPOSE 3000
 CMD ["sh", "-c", "npx prisma migrate deploy && npm start"]

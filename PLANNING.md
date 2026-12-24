@@ -34,7 +34,19 @@ Customer #1 is ourselves. If BrandBees would not trust this shortlist for a real
 5. Live AI voice interview, hard 7-minute server cap. Audio + transcript + exact API cost stored.
 6. Scoring LLM grades transcript + CV against the rubric. Manager sees ranked shortlist, quotes, red flags, pay-band match, CSV export.
 
-BrandBees Sales disqualifiers from the boss spec (confirm with Hassan on Day 1): Upwork/Fiverr-only bidding, junior tenure, agency founder, out-of-band pay.
+BrandBees Sales disqualifiers from the boss spec (confirm with Hassan on Day 1): Upwork/Fiverr-only bidding, junior tenure, agency founder, out-of-band pay. These belong to the BrandBees Head of Sales seed only. They are not a global rubric.
+
+### Multi-role pack (locked 2026-12-23)
+
+The product is not a one-role system. Each new role gets its own JD, must-haves, dealbreakers, questions, expected answers, and scoring.
+
+1. HR or the client types what they need.
+2. AI drafts a full JD: duties, stack, experience, pay estimate, must-haves, and dealbreakers.
+3. The user reviews, edits, and saves that JD.
+4. After save, AI builds that role’s questions, expected answers, and scoring criteria.
+5. Interview and scoring always use that role pack. AI drafts. A person approves.
+
+There is no global scoring rule set. LinkedIn and autopilot stay out of this lock.
 
 ### What the product is not
 
@@ -113,6 +125,7 @@ If Hassan still requires LinkedIn auto after this review, that is a written busi
 | 2026-12-22 | Payments in Sprint 4: Paddle | Pakistan payouts |
 | 2026-12-22 | Quality bar: BrandBees dogfood is a real hire | Customer #1 is ourselves |
 | 2026-12-22 | UI lock: human-made recruiter tool; no vibe-code / AI slop on any screen | Awais requirement. Customer #1 will use this on a live hire |
+| 2026-12-23 | Multi-role packs: each role has its own JD, must-haves, dealbreakers, questions, expected answers, and scoring | HR lock. BrandBees Head of Sales is the first seed, not a global rubric. AI drafts; a person approves. LinkedIn and autopilot stay out. |
 
 ---
 
@@ -121,7 +134,7 @@ If Hassan still requires LinkedIn auto after this review, that is a written busi
 ### Hiring manager
 
 - One sentence in, a usable Role Pack out in under a minute.
-- Must-haves and red flags specific to BrandBees outbound sales.
+- Each role keeps its own JD, must-haves, dealbreakers, questions, expected answers, and scoring. BrandBees outbound sales is the first seed, not the only pack.
 - Salary line always says estimate, currency, market, and work mode. Manager can edit numbers.
 - Shortlist ranks with quoted evidence, not a naked score.
 - Manager can override rank and add a note. The model does not hire.
@@ -588,7 +601,7 @@ APP_URL=
 ## 16. Open questions for today's 4:30 PM PKT stand-up
 
 1. Written lock: LinkedIn unofficial connect stays out; Sprint 2 = licensed API + human Send?
-2. BrandBees rubric, dealbreakers, and 2-minute role-play script from Hassan.
+2. BrandBees rubric, dealbreakers, and 2-minute role-play script from Hassan — for that role only. Other roles get their own pack after JD save.
 3. Sample `pipeline.csv` for export columns.
 4. OpenAI API key on the VPS today.
 5. Webdock subdomain for HTTPS.

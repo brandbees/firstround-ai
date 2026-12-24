@@ -4,11 +4,12 @@ import type { ReactNode } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { signOutAction } from "@/app/login/actions";
+import { ToastProvider } from "@/components/ui/toast";
 import { Wordmark } from "@/components/wordmark";
 
 const nav = [
   { href: "/", label: "Desk" },
-  { href: "/voice", label: "Voice screen" },
+  { href: "/roles/new", label: "New role" },
 ];
 
 export function AppShell({
@@ -22,6 +23,7 @@ export function AppShell({
   const pathname = usePathname();
 
   return (
+    <ToastProvider>
     <div className="flex min-h-screen flex-col bg-bg text-text">
       <header className="border-b border-border bg-surface">
         <div className="mx-auto grid min-h-16 w-full max-w-[1280px] grid-cols-[1fr_auto] items-center gap-x-3 px-4 py-2 md:flex md:h-16 md:px-8 md:py-0">
@@ -48,7 +50,11 @@ export function AppShell({
           </div>
             <nav className="col-span-2 flex items-center gap-1 md:mr-auto md:ml-6">
               {nav.map((item) => {
-                const active = pathname === item.href;
+                const active =
+                  item.href === "/"
+                    ? pathname === "/"
+                    : pathname === item.href || pathname.startsWith(`${item.href}/`) ||
+                      (item.href === "/roles/new" && pathname.startsWith("/roles/"));
                 return (
                   <Link
                     key={item.href}
@@ -66,5 +72,6 @@ export function AppShell({
       </header>
       <div className="mx-auto w-full max-w-[1280px] flex-1 px-4 py-8 md:px-8">{children}</div>
     </div>
+    </ToastProvider>
   );
 }

@@ -1,17 +1,12 @@
 import { NextResponse } from "next/server";
-import { auth } from "@/auth";
 import { saveInterviewAudio } from "@/lib/audio-store";
+import { canAccessInterview } from "@/lib/interview-access";
 import { prisma } from "@/lib/prisma";
 
 const MAX_BYTES = 20 * 1024 * 1024;
 const ALLOWED = ["audio/webm", "audio/mp4", "audio/ogg", "audio/wav", "audio/mpeg", "audio/x-m4a"];
 
 export async function POST(request: Request) {
-  const session = await auth();
-  if (!session?.user?.id) {
-    return NextResponse.json({ error: "Sign in required" }, { status: 401 });
-  }
-
   const form = await request.formData();
   const sessionId = String(form.get("sessionId") ?? "");
   const file = form.get("audio");
@@ -31,10 +26,8 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Unsupported audio type" }, { status: 415 });
   }
 
-  const interview = await prisma.interviewSession.findUnique({
-    where: { id: sessionId },
-  });
-  if (!interview) {
+  const access = await canAccessInterview(sessionId);
+  if (!access.allowed || !access.interview) {
     return NextResponse.json({ error: "Interview session not found" }, { status: 404 });
   }
 

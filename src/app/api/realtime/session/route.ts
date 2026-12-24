@@ -2,30 +2,35 @@ import { createHash } from "crypto";
 import { NextResponse } from "next/server";
 import { auth } from "@/auth";
 import { interviewCapSeconds } from "@/lib/cap";
+import { candidateReady } from "@/lib/apply-access";
+import { readApplySession } from "@/lib/apply-cookie";
+import { armInterviewCap } from "@/lib/interview-cap";
 import { prisma } from "@/lib/prisma";
+import { realtimeInstructions } from "@/lib/realtime-prompt";
+import { SEED_ROLE_SLUG } from "@/lib/seed-role";
 
 const MODEL = "gpt-realtime-2.1-mini";
 
-const SESSION_CONFIG = {
-  type: "realtime",
-  model: MODEL,
-  instructions:
-    "You are a calm recruiter running a short screening call. Speak briefly. Ask one question at a time. Confirm the person can hear you, then ask about recent outbound closing work. Keep answers short.",
-  audio: {
-    input: {
-      transcription: { model: "gpt-live-transcribe", languages: ["en"] },
-      turn_detection: { type: "server_vad" },
+function sessionConfig(instructions: string) {
+  return {
+    type: "realtime",
+    model: MODEL,
+    instructions,
+    audio: {
+      input: {
+        transcription: {
+          model: "gpt-live-transcribe",
+          languages: ["en"],
+          prompt: "English-only first-round job interview. Transcribe candidate speech in English.",
+        },
+        turn_detection: { type: "server_vad" },
+      },
+      output: { voice: "marin" },
     },
-    output: { voice: "marin" },
-  },
-};
+  };
+}
 
 export async function POST(request: Request) {
-  const session = await auth();
-  if (!session?.user?.id) {
-    return NextResponse.json({ error: "Sign in required" }, { status: 401 });
-  }
-
   if (!process.env.OPENAI_API_KEY) {
     return NextResponse.json({ error: "OPENAI_API_KEY is not set on the server" }, { status: 503 });
   }
@@ -38,27 +43,92 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "SDP offer is required" }, { status: 400 });
   }
 
-  const role = await prisma.role.findUnique({
-    where: { slug: "brandbees-head-of-sales" },
-  });
-  if (!role) {
-    return NextResponse.json({ error: "Role is not seeded" }, { status: 500 });
-  }
+  const apply = await readApplySession();
+  const manager = await auth();
 
-  const candidate = await prisma.candidate.create({
-    data: {
-      roleId: role.id,
-      name: session.user.name ?? "Day 1 tester",
-      email: session.user.email ?? "tester@local",
-      source: "poc",
-      consentAt: new Date(),
-    },
-  });
+  let candidateId: string;
+  let roleId: string;
+  let safetySeed: string;
+  let instructions: string;
+
+  if (apply) {
+    const candidate = await prisma.candidate.findUnique({
+      where: { id: apply.candidateId },
+      include: { role: { include: { idealProfile: true } } },
+    });
+    if (
+      !candidate ||
+      candidate.role.slug !== apply.slug ||
+      candidate.role.status !== "open" ||
+      candidate.role.slug === SEED_ROLE_SLUG
+    ) {
+      return NextResponse.json({ error: "This application is not ready" }, { status: 401 });
+    }
+    if (!candidateReady(candidate)) {
+      return NextResponse.json({ error: "Upload your PDF before starting the call" }, { status: 400 });
+    }
+    const finished = await prisma.interviewSession.findFirst({
+      where: { candidateId: candidate.id, status: { in: ["completed", "expired"] } },
+      select: { id: true },
+    });
+    if (finished) {
+      return NextResponse.json({ error: "This screening call is already complete" }, { status: 409 });
+    }
+    if (!candidate.consentAt) {
+      await prisma.candidate.update({
+        where: { id: candidate.id },
+        data: { consentAt: new Date() },
+      });
+    }
+    candidateId = candidate.id;
+    roleId = candidate.roleId;
+    safetySeed = candidate.id;
+    instructions = realtimeInstructions({
+      title: candidate.role.title,
+      candidateName: candidate.name,
+      scriptJson: candidate.role.idealProfile?.interviewScriptJson,
+      capSeconds: interviewCapSeconds(),
+    });
+  } else if (manager?.user?.id) {
+    const role =
+      (await prisma.role.findFirst({
+        where: { ownerId: manager.user.id, status: "open", slug: { not: SEED_ROLE_SLUG } },
+        include: { idealProfile: true },
+        orderBy: { updatedAt: "desc" },
+      })) ??
+      (await prisma.role.findFirst({
+        where: { ownerId: manager.user.id, slug: { not: SEED_ROLE_SLUG } },
+        include: { idealProfile: true },
+        orderBy: { updatedAt: "desc" },
+      }));
+    if (!role) {
+      return NextResponse.json({ error: "Open a role before using the test room" }, { status: 400 });
+    }
+    const candidate = await prisma.candidate.create({
+      data: {
+        roleId: role.id,
+        name: manager.user.name ?? "Test caller",
+        email: manager.user.email ?? "tester@local",
+        source: "poc",
+        consentAt: new Date(),
+      },
+    });
+    candidateId = candidate.id;
+    roleId = role.id;
+    safetySeed = manager.user.id;
+    instructions = realtimeInstructions({
+      title: role.title,
+      scriptJson: role.idealProfile?.interviewScriptJson,
+      capSeconds: interviewCapSeconds(),
+    });
+  } else {
+    return NextResponse.json({ error: "Start from the candidate link" }, { status: 401 });
+  }
 
   const interview = await prisma.interviewSession.create({
     data: {
-      candidateId: candidate.id,
-      roleId: role.id,
+      candidateId,
+      roleId,
       status: "in_progress",
       startedAt: new Date(),
     },
@@ -66,9 +136,9 @@ export async function POST(request: Request) {
 
   const form = new FormData();
   form.set("sdp", body.sdp);
-  form.set("session", JSON.stringify(SESSION_CONFIG));
+  form.set("session", JSON.stringify(sessionConfig(instructions)));
 
-  const safetyId = createHash("sha256").update(session.user.id).digest("hex").slice(0, 32);
+  const safetyId = createHash("sha256").update(safetySeed).digest("hex").slice(0, 32);
 
   const openaiStarted = Date.now();
   const upstream = await fetch("https://api.openai.com/v1/realtime/calls", {
@@ -110,6 +180,7 @@ export async function POST(request: Request) {
       payloadJson: { model: MODEL, openaiMs: Date.now() - openaiStarted },
     },
   });
+  armInterviewCap(interview.id, openaiCallId);
 
   return NextResponse.json({
     sessionId: interview.id,

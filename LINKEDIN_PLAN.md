@@ -1,9 +1,10 @@
 # FirstRound AI — LinkedIn Integration (Unipile API v2) — Architecture & Phase 1 Plan
 
-> **Status:** planning only. Nothing implemented, no files changed except this document, no packages installed, no Unipile account connected, no credentials requested.
-> **Date:** 2026-12-22 · **Owner:** Awais · Team: Awais, Haris · Stakeholder: Hassan
-> **Scope:** account-connection foundation for LinkedIn via Unipile API v2, with search / invite / messaging explicitly gated.
-> **Supersedes nothing:** `PLANNING.md` §2, §7.4 and the Decision Log currently **reject** Unipile by name. This document requires a written owner override before Phase 1 starts.
+> **Status:** planning only. Nothing implemented, no application files changed, no packages installed, no Unipile account connected, no credentials requested.
+> **Date:** 2026-12-22 (rev. 2, after technical-lead review) · **Owner:** Awais · Team: Awais, Haris · Stakeholder: Hassan
+> **Scope:** account-connection foundation for LinkedIn via Unipile API v2, with search / invite / messaging explicitly gated. **Phase 1 itself is also gated** — see §D.5.
+> **Supersedes nothing:** `PLANNING.md` §2, §7.4 and the Decision Log currently **reject** Unipile by name. This document requires a written owner override **and** a written legal/policy approval before Phase 1 is activated.
+> **Approval framing:** this revision approves the *architecture*, not the *activation*. No Unipile code path may be switched on in production until §D.5 is signed off.
 
 **Sources used**
 
@@ -209,6 +210,8 @@ Roughly 60% of platform primitives (DB, auth, UI kit, deploy) are reusable; the 
 
 ## D. LinkedIn policy & account risk
 
+> **Phase 1 is not policy-safe by default.** Read §D.5 before approving any part of this plan.
+
 ### D.1 Applicable LinkedIn text
 
 **User Agreement §8.2** (effective 3 Nov 2025) prohibits, among others:
@@ -238,7 +241,7 @@ Roughly 60% of platform primitives (DB, auth, UI kit, deploy) are reusable; the 
 |---|---|
 | Hosted-auth account connection; account list/status/sync/disconnect | **Technically supported; requires contractual/legal verification** |
 | Recruiter UI storing only `acc_…` + status, with webhook sync + audit | Same — infrastructure, no LinkedIn data copied |
-| Read the recruiter's **own** profile (`users/me`) to show "connected as …" | Same (lowest risk: self data) |
+| Read the recruiter's **own** profile (`users/me`) to show "connected as …" | Same — still an unauthorized session; lowest data exposure, **not** "safe" |
 | **People search**, third-party profile pull, fit score on copied profiles | **Not recommended for production** (UA §8.2; restriction exposure) |
 | **Automated invitations** with notes, automated follow-ups | **Not recommended for production** |
 | AI-drafted note + recruiter copies it, opens profile, **sends manually** | **Technically supported and permitted** (no automation of LinkedIn) |
@@ -253,6 +256,26 @@ Roughly 60% of platform primitives (DB, auth, UI kit, deploy) are reusable; the 
 3. **Data copies** — any stored profile snapshot becomes our copy of LinkedIn data (retention, erasure, backups via `scripts/backup.ps1`).
 4. **Vendor advice we decline** — "act like a human", randomized spread, multi-week ramp-up are detection-evasion techniques; we will not build them (§J).
 5. **Governance** — `PLANNING.md` §2/§7.4 + Decision Log currently **reject Unipile by name**; Phase 1 needs a written override.
+
+### D.5 Phase 1 residual policy risk (blocking — must be signed before activation)
+
+**Phase 1 does not avoid the core policy problem.** It only avoids LinkedIn *actions*; it still creates a third-party-controlled LinkedIn session.
+
+| Claim that must **not** be made | Why |
+|---|---|
+| "Phase 1 is low-risk / risk-free" | `credentials` Hosted Auth is itself outside LinkedIn's authorized pathways (§D.2). The wizard creates a session Unipile holds and appears in the recruiter's LinkedIn **active sessions**. A session that exists is the precondition for every later action. |
+| "Consent makes it acceptable" | Recruiter consent transfers *liability*, not *permission*. LinkedIn's UA acceptance is between the member and LinkedIn; a third party cannot consent on the member's behalf to automation/credential-handling it prohibits. |
+| "Daily limits + pause controls make it safe" | Limits and pauses are reliability safeguards against throttling. LinkedIn's own materials judge the **mechanism**, not the volume. |
+| "We are not automating anything, so §8.2 does not apply" | §8.2 also covers *credential/session* handling via unauthorized means and later data copying. Phase 1 is the on-ramp; the policy classification of the *connection method* does not change with feature scope. |
+
+**Therefore Phase 1 is gated on all four of the following, in writing, before `LINKEDIN_MODULE_ENABLED=true` in production:**
+
+1. Owner override of `PLANNING.md` §2 / §7.4 / Decision Log, naming who owns LinkedIn account-restriction liability.
+2. Legal/policy review of Unipile ToS + DPA (French law, EU storage, optional non-EU transit proxies) and of LinkedIn UA §8.2 / Help "Prohibited software and extensions".
+3. A written statement that the company accepts that recruiters' LinkedIn accounts may be restricted, degraded or revoked, including during a live BrandBees hire.
+4. A recruiter-facing disclosure (§K.3 consent copy) recorded in `AuditLog` before the redirect is issued.
+
+**If any of the four is missing, Phase 1 stays unbuilt** — the architecture in §E–§I is still valid and reusable for a licensed provider that does not create a LinkedIn session.
 
 ---
 
@@ -273,7 +296,8 @@ Roughly 60% of platform primitives (DB, auth, UI kit, deploy) are reusable; the 
       client · config · auth · accounts          │
                   │                              ▼
                   │                          PostgreSQL
-                  │                    LinkedInAccount
+                  │                    LinkedInAccount        (ownerId nullable until claimed)
+                  │                    LinkedInAuthState      (single-use nonce, hashed)
                   │                    LinkedInAccountUsage
                   │                    LinkedInWebhookEvent
                   │                    AuditLog (extended)
@@ -298,11 +322,14 @@ Roughly 60% of platform primitives (DB, auth, UI kit, deploy) are reusable; the 
 | D5 | **Store only `acc_…` + display/status metadata; zero credentials** | `PLANNING.md` Decision Log requirement | Encrypted token store (unnecessary — vendor holds the session) | Vendor owns credential lifecycle | Vendor compromise = account access; mitigated by revoking in LinkedIn settings |
 | D6 | **Webhook: HMAC-SHA256 over raw body, `unipile-signature`, 5 s budget, insert-then-200** | Only documented mechanism | Secret in URL / IP allowlist (undocumented, weaker) | Route must be public; raw body before JSON parse | Header changes fail closed (acceptable) |
 | D7 | **Idempotency by `externalEventId` unique** + business-key uniques | Webhooks retry (+2 s, +12 s) and can be replayed | Dedupe by body hash (weaker) | Simple, correct | Event id trusted only after signature verification |
-| D8 | **No automation reachable by default**: `LINKEDIN_SEARCH_ENABLED=false`, `LINKEDIN_SEND_ENABLED=false`; Phase 1 implements neither | Separates "can" from "may" | Build then gate | Dead flags until decided | A flag could be flipped without Phase 0 sign-off → guard server-side |
+| D8 | **No automation reachable by default**: `LINKEDIN_SEARCH_ENABLED=false`, `LINKEDIN_SEND_ENABLED=false`; Phase 1 implements neither | Separates "can" from "may" | Build then gate | Dead flags until decided | A flag could be flipped without the §D.5 sign-off → guard server-side |
 | D9 | **Vendor limiter primary; our guard = hard ceiling + circuit breaker**; no delays/warm-up/multi-account | Safeguards, not evasion | "Safe-limits engine" (rejected in `PLANNING.md` §7.3) | Fewer moving parts | LinkedIn may still challenge accounts |
 | D10 | **Extend existing `AuditLog`**, no `LinkedInAuditLog` | One trail; table exists and is unused | Parallel table | 4 nullable columns migration | Audit has no reader UI yet |
 | D11 | **Reuse `Candidate` as the single pipeline**; no `LinkedInOutreach` model | Avoids a duplicate pipeline | Separate outreach table | Phase 2 adds `sourcedCandidateId`, nullable `email` | Touches two existing files |
 | D12 | **Tests via `tsx --test`** (already a devDependency) | Zero new packages | Vitest/Jest (new deps) | `npm test` + `tests/` | Fewer matchers than Vitest |
+| D13 | **Callback state = opaque single-use nonce stored in DB**, not a self-verifying signed blob | A signed state proves *we* minted it, not that it is unused; replay/CSRF protection needs server-side consumption | Signed-only state (replayable); signed + nonce (chosen) | New `LinkedInAuthState` table + atomic consume | Extra write per connect |
+| D14 | **No account is attached to a user without a consumed, unexpired nonce**; `ownerId` is nullable until claimed | `account.add` and the callback can arrive in either order, and the webhook can arrive with a stale/absent `state` | Trust webhook `state` blindly; trust "first event wins" | Unclaimed rows land in `pending` + admin review path | A connect can require manual completion |
+| D15 | **Phase 1 activation gated on written legal/policy approval (§D.5)** | Credentials Hosted Auth is not an authorized pathway; consent and caps are not permission | Ship Phase 1 dark then "turn on later" without sign-off (rejected) | `LINKEDIN_MODULE_ENABLED` stays `false` until signed | Work may be built and never enabled — accepted |
 
 ---
 
@@ -333,9 +360,10 @@ enum LinkedInAccountStatus {
 
 model LinkedInAccount {
   id                String                @id @default(cuid())
-  ownerId           String
-  owner             User                  @relation(fields: [ownerId], references: [id], onDelete: Cascade)
-  unipileAccountId  String                @unique          // acc_…
+  ownerId           String?                                 // NULL until claimed via a consumed auth state
+  owner             User?                 @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  claimedViaStateId String?               @unique           // LinkedInAuthState.id that claimed this row (D14)
+  unipileAccountId  String                @unique           // acc_…
   provider          String                @default("linkedin")
   name              String
   accountStatus     LinkedInAccountStatus @default(pending)
@@ -391,6 +419,23 @@ model LinkedInWebhookEvent {
   @@index([eventType, receivedAt])
   @@index([linkedInAccountId, receivedAt])
 }
+
+model LinkedInAuthState {
+  id               String    @id @default(cuid())
+  nonceHash        String    @unique          // sha256(nonce); raw nonce never stored
+  ownerId          String
+  owner            User      @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  kind             String                     // link | reconnect
+  targetAccountId  String?                    // Unipile acc_… for reconnect
+  expiresAt        DateTime
+  consumedAt       DateTime?
+  consumedBy       String?                    // callback | webhook
+  claimedAccountId String?   @unique          // LinkedInAccount.id claimed by this state
+  createdAt        DateTime  @default(now())
+
+  @@index([ownerId, expiresAt])
+  @@index([expiresAt])
+}
 ```
 
 **Additive edits to existing models**
@@ -398,7 +443,8 @@ model LinkedInWebhookEvent {
 ```prisma
 model User {
   // …
-  linkedInAccounts LinkedInAccount[]
+  linkedInAccounts   LinkedInAccount[]
+  linkedInAuthStates LinkedInAuthState[]
 }
 
 model AuditLog {                      // currently unused → safe to extend
@@ -451,11 +497,11 @@ Plus (Phase 2): `Candidate.email → String?`, `Candidate.sourcedCandidateId Str
 
 ### F.4 Constraints, idempotency, retention, sensitive data
 
-- **Uniques:** `unipileAccountId` (global), `externalEventId`, later `(roleId, providerUserId)` and `(accountId, providerUserId)`.
-- **Idempotency:** webhook insert keyed on `externalEventId` (duplicate → `200`, no work); callback upserts on `unipileAccountId` because redirect + `account.add` can both arrive.
-- **Never persisted:** LinkedIn password, `li_at` / `li_a` cookies, session tokens, full message bodies, third-party profile blobs (Phase 1 stores none). `lastError` truncated to 300 chars and must not contain tokenised URLs.
-- **Retention:** accounts cascade with `User`; webhook events **90 days**; audit **12 months**; Phase 2 profile snapshots get `retentionUntil`.
-- **Migration order:** `0002_linkedin_accounts` (enum + 3 tables + `User` back-relation + `AuditLog` columns) via `prisma migrate dev --name linkedin_accounts`; Docker `CMD` already runs `migrate deploy`.
+- **Uniques:** `unipileAccountId` (global), `externalEventId`, `LinkedInAuthState.nonceHash`, `LinkedInAuthState.claimedAccountId`, later `(roleId, providerUserId)` and `(accountId, providerUserId)`.
+- **Idempotency:** webhook insert keyed on `externalEventId` (duplicate → `200`, no work); auth state consumed exactly once (`UPDATE … WHERE consumedAt IS NULL`) — the DB is the arbiter, not the callback order.
+- **Never persisted:** LinkedIn password, `li_at` / `li_a` cookies, session tokens, full message bodies, third-party profile blobs (Phase 1 stores none). `lastError` truncated to 300 chars and must not contain tokenised URLs. Auth-state nonces are stored **hashed only**.
+- **Retention:** accounts cascade with `User`; webhook events **90 days**; audit **12 months**; auth states purged 24 h after `expiresAt`; Phase 2 profile snapshots get `retentionUntil`.
+- **Migration order:** `0002_linkedin_accounts` (enum + `LinkedInAccount` + `LinkedInAccountUsage` + `LinkedInWebhookEvent` + `LinkedInAuthState` + `User` back-relations + `AuditLog` columns) via `prisma migrate dev --name linkedin_accounts`; Docker `CMD` already runs `migrate deploy`.
 
 ---
 
@@ -469,9 +515,9 @@ src/lib/unipile/
   errors.ts          # UnipileError { status, type, detail, reqId }, isRetryable(), isAuthFailure()
   client.ts          # unipileFetch<T>(): X-API-KEY, 15s timeout, retry 429/5xx, redacted logging
   types.ts           # zod: UnipileAccount, AuthLinkRequest/Response, WebhookEvent
-  auth.ts            # createAuthLink(), signState()/verifyState() (HMAC, 10 min TTL)
-  accounts.ts        # listAccounts(), getAccount(), syncAccount(), deleteAccount(), toLocal()
-  webhooks.ts        # verifySignature(rawBody, header, secret) — timingSafeEqual
+  auth.ts            # createAuthLink(), createAuthState(), consumeAuthState() — opaque nonce, DB-backed
+  accounts.ts        # listAccounts(), getAccount(), syncAccount(), deleteAccount(), claimAccount()
+  webhooks.ts        # verifySignature(rawBytes, header, secret) — timingSafeEqual on exact bytes
   account-health.ts  # vendor status → local status + UI health label + pause decision
 
 src/lib/linkedin/
@@ -485,12 +531,15 @@ src/app/api/linkedin/accounts/route.ts                    # GET list · POST cre
 src/app/api/linkedin/accounts/[accountId]/route.ts        # GET detail · DELETE disconnect
 src/app/api/linkedin/accounts/[accountId]/sync/route.ts   # POST refresh
 src/app/api/linkedin/accounts/[accountId]/pause/route.ts  # POST pause | resume
-src/app/api/linkedin/callback/route.ts                    # GET public: state + account_id
-src/app/api/webhooks/unipile/route.ts                     # POST public: signature + raw body
+src/app/api/linkedin/callback/route.ts                    # GET public: consume nonce + claim account
+src/app/api/webhooks/unipile/route.ts                     # POST public: signature + raw bytes
 
-tests/unipile.signature.test.ts
-tests/unipile.errors.test.ts
-tests/linkedin.guards.test.ts
+tests/unipile.signature.test.ts        # documented spec vectors, raw-byte fidelity, replay window
+tests/unipile.errors.test.ts           # error type → status mapping
+tests/linkedin.guards.test.ts          # ownership isolation
+tests/linkedin.authstate.test.ts       # single-use nonce, expiry, replay, concurrent consume
+tests/linkedin.claim.test.ts           # callback vs account.add ordering, unclaimed rows
+tests/linkedin.webhook.db.test.ts      # idempotency + retry at DB level (requires DATABASE_URL)
 ```
 
 ### G.2 Files to modify
@@ -515,7 +564,19 @@ tests/linkedin.guards.test.ts
 | `DELETE /api/linkedin/accounts/[accountId]` | session + owner | – | `200 { ok:true }` | `404`, `502` |
 | `POST /api/linkedin/accounts/[accountId]/sync` | session + owner | – | `200 { account }` | `404`, `429`, `502` |
 | `POST /api/linkedin/accounts/[accountId]/pause` | session + owner | `{ paused: boolean, reason? }` | `200` | `400`, `404` |
-| `GET /api/linkedin/callback` | **public** | `?account_id&provider&state` \| `?error_title&state` | `302 → /settings/linkedin?…` | `400` bad state |
+| `GET /api/linkedin/callback` | **public** | `?account_id&provider&state` \| `?error_title&state` | `302 → /settings/linkedin?…` | `400` unknown/expired/reused nonce |
+
+**State semantics (D13/D14):** `state` is an **opaque random nonce**, not a signed claim. The server stores `sha256(nonce)` in `LinkedInAuthState` with `ownerId`, `kind`, `expiresAt` (10 min). The callback consumes it atomically:
+
+```ts
+const consumed = await prisma.linkedInAuthState.updateMany({
+  where: { nonceHash, consumedAt: null, expiresAt: { gt: new Date() } },
+  data:  { consumedAt: new Date(), consumedBy: "callback" },
+});
+if (consumed.count !== 1) return 400;   // replay, unknown, or expired
+```
+The account is attached to `ownerId` **only** after `consumed.count === 1`. A signed-only state is explicitly rejected because it proves origin, not unuse.
+
 | `POST /api/webhooks/unipile` | **public**, HMAC | vendor Event object | `200 { received:true }` | `400` bad signature / expired |
 
 **Conventions:** `NextResponse.json({ error })` matching existing handlers; Next 16 `await params` and `RouteContext<'/api/linkedin/accounts/[accountId]'>`; `zod` parse before side effects; every mutation writes `AuditLog`; every vendor call records usage + `req_id`.
@@ -545,11 +606,13 @@ tests/linkedin.guards.test.ts
 | Connect panel | `components/connected-account-panel.tsx` + child `connect-button.tsx` | POST `/api/linkedin/accounts`, then `window.location.assign(url)`; disabled while pending; `503` → "Integration not configured" |
 | Account list | `components/account-list.tsx` | One `Panel` per account |
 | Status badge | `components/status-badge.tsx` | running / disconnected / errored / partial / degraded / pending — label + single tone, sentence case, **no pills** (`PLANNING.md` §4) |
-| Health, last sync, usage | inside `account-list.tsx` | "Last synced 2 minutes ago" · "Profile reads today 12 of 50" · "Classic running · Recruiter not connected" |
+| Health, last sync, usage | inside `account-list.tsx` | "Last synced 2 minutes ago" · "Connected as …" · "Classic running · Recruiter not connected" · "Account calls today 3" (account-scope only) |
 | Actions | `components/account-actions.tsx` + `actions.ts` (`"use server"`) | Disconnect (confirm), Reconnect (auth link with `account_id`), Pause/Resume; `Button variant="secondary"` |
 | Notice strip | `components/account-notice.tsx` | `is_locked`, `partial`, `errored`, `api/account_restricted`, checkpoint hints — plain sentences, no exclamation marks |
 
-**Design-system reuse:** `Panel`, `Table`, `Button`, `Input` only; 4 px grid; 40 px rows; `tabular-nums` for counts. Required states: empty ("No LinkedIn accounts connected"), loading, error, reconnect-required, locked. Desktop + mobile both designed.
+**Design-system reuse:** `Panel`, `Table`, `Button`, `Input` only; 4 px grid; 40 px rows; `tabular-nums` for counts. Required states: empty ("No LinkedIn accounts connected"), loading, error, reconnect-required, locked, and **pending-claim** ("Connection needs review — ask an admin to complete it"). Desktop + mobile both designed.
+
+**No feature-usage counters in Phase 1.** Profile-fetch / invite / search budgets belong to the phases that implement them; showing a cap for a feature that does not exist would misrepresent what the product does. The only counter displayed is account-scope API calls, labelled as informational.
 
 **Future integration:** `/roles/[id]/sourcing` (Phase 2) reuses the same table primitives; sourced rows appear in `src/app/page.tsx` with `source = linkedin_unipile` and `fitScore`, no table rewrite.
 
@@ -562,16 +625,20 @@ tests/linkedin.guards.test.ts
 ```ts
 // src/app/api/webhooks/unipile/route.ts — shape only (not implemented)
 export async function POST(req: Request) {
-  const raw = await req.text();                        // raw bytes BEFORE JSON.parse
-  const header = req.headers.get("unipile-signature");  // "t=…,v0=…"
-  if (!verifySignature(raw, header, env.UNIPILE_WEBHOOK_SECRET)) return 400;
-  const event = JSON.parse(raw);                        // only after verification
-  await recordEventIdempotently(event);                 // unique evt_…
-  return Response.json({ received: true });             // < 5 s, no heavy work
+  const rawBytes = Buffer.from(await req.arrayBuffer());      // exact bytes, no decoding
+  const header = req.headers.get("unipile-signature");        // "t=…,v0=…"
+  if (!verifySignature(rawBytes, header, env.UNIPILE_WEBHOOK_SECRET)) return 400;
+  const event = JSON.parse(rawBytes.toString("utf8"));        // parse only after verification
+  await recordEventIdempotently(event);                       // unique evt_…
+  return Response.json({ received: true });                   // < 5 s, no heavy work
 }
 ```
 
-`verifySignature` = split `t`/`v0` → `HMAC_SHA256(secret, "${t}.${raw}")` → `crypto.timingSafeEqual` → reject `|now − t| > 300`.
+`verifySignature` = split `t`/`v0` → `HMAC_SHA256(secret, Buffer.concat([Buffer.from(`${t}.`), rawBytes]))` → `crypto.timingSafeEqual` → reject `|now − t| > 300`.
+
+**Why bytes, not `req.text()`:** `text()` decodes and may normalise the payload (UTF-8 replacement, BOM handling). HMAC is over the exact transmitted bytes; one changed byte invalidates or, worse, silently alters what we verify versus what we parse. Compute the digest on `Buffer`, then parse `rawBytes.toString("utf8")` — never `JSON.stringify(req.json())`.
+
+**Verification must be tested against Unipile's documented example**, not only against our own signer: fixed fixture of `rawBytes` + `t` + secret → expected `v0` from the spec, plus negative vectors (tampered byte, reordered JSON keys, extra whitespace, missing `t`, missing `v0`, stale `t`).
 
 ### I.2 Event → action map (Phase 1)
 
@@ -592,6 +659,27 @@ export async function POST(req: Request) {
 
 1. **Webhook is primary.** 2. **On page load:** if `lastSyncedAt` older than 5 min → refresh from `GET /v2/accounts/` (Core API, no rate budget). 3. **Manual** `POST /sync`. 4. **Delivery audit:** `GET /v2/webhooks/conversations/?status=failed&created_after=…` and `POST /v2/webhooks/events/{id}/replay` as an ops runbook step. 5. **Duplicate-safe** via `externalEventId`.
 
+### I.4 Ownership claim protocol (race: callback vs `account.add`)
+
+Both the redirect and the `account.add` webhook can arrive first, twice, or out of order. Rules:
+
+1. **Only a consumed nonce can create ownership.** `claimAccount({ unipileAccountId, nonceHash, source })` runs:
+   - `UPDATE LinkedInAuthState SET consumedAt=now(), consumedBy=$source WHERE nonceHash=$h AND consumedAt IS NULL AND expiresAt > now()` → must affect **1** row;
+   - then `UPSERT LinkedInAccount` on `unipileAccountId`, setting `ownerId` + `claimedViaStateId` **only if `ownerId` is still NULL**.
+2. **No nonce (or unknown/expired nonce) → never guess an owner.** Upsert the account with `ownerId = NULL`, `accountStatus = "pending"`, and write `AuditLog{ action:"linkedin.account.unclaimed" }`. The row is invisible to every recruiter and appears only in an admin/ops view.
+
+| Arrival order | Result |
+|---|---|
+| callback (nonce A) → `account.add` (state A) | Row created+claimed by callback; webhook finds `consumedBy="callback"` → no-op, event stored `processed` |
+| `account.add` (state A) → callback (nonce A) | Webhook claims row; callback consume returns `count=0` → redirects with `?status=already-connected` (no error) |
+| `account.add` without/with expired state | Row `ownerId=null`, `pending`, flagged "needs review"; never attached |
+| Two callbacks, same nonce | First wins; second gets `400` `unknown/expired/reused nonce` |
+| Duplicate `account.add` (same `evt_`) | Second insert hits unique `externalEventId` → `200`, zero side effects |
+| Different recruiter links the same LinkedIn identity | Unipile returns `403 api/already_exists` → surface "This LinkedIn account is already connected" + `acc_` id; do **not** re-map ownership, do **not** reveal the other recruiter |
+
+**Never** infer ownership from `account_name`, display name, or email — Unipile's own guidance says the Account `id` identifies a connection, not a provider identity.
+
+
 ---
 
 ## J. Account protection & safeguards
@@ -600,7 +688,7 @@ export async function POST(req: Request) {
 
 | Control | Implementation |
 |---|---|
-| Hard ceiling per account | `LinkedInAccountUsage` daily counters; `LINKEDIN_DAILY_PROFILE_FETCH_CAP=50`, `LINKEDIN_DAILY_INVITE_CAP=0` (Phase 1: sending disabled) |
+| Hard ceiling per account | `LinkedInAccountUsage` daily counters for **operations that actually exist**. Phase 1 records account-scope calls only; profile / search / invite budgets are added in the phase that implements each feature — there is nothing to cap today |
 | Observe vendor limiter | Persist `x-ratelimit-*` + `retry-after` into `lastRateLimitJson`; show remaining budget in UI |
 | Backoff | `client.ts`: retry only `api/too_many_requests` (respect `retry-after`), `502`, `504`; 1 s → 2 s → 4 s, max 2 retries; never auto-retry `provider/too_many_requests` |
 | Auto-pause | On any `429`, `provider/invalid_authorization`, `api/account_restricted`, `account.status.disconnected`: set `pausedAt` + `pauseReason`; all outbound calls short-circuit `409` until resumed |
@@ -623,31 +711,34 @@ Rationale: these change detection probability, not permission (`PLANNING.md` §7
 
 ### K.1 One-paragraph summary for the team
 
-> Phase 1 connects a recruiter's own LinkedIn account through Unipile Hosted Auth (credentials method only, Classic product only, no proxy/country override), stores nothing but the Unipile account id and status, keeps the API key server-side, receives status changes through signed webhooks, and exposes `/settings/linkedin` with health, last sync, daily usage, pause/resume and disconnect. Search, profile copying, invitations and messaging are **not** implemented and are guarded by server-side flags that are off; the `PLANNING.md` decision must be explicitly overridden before any of them is scheduled.
+> Phase 1 connects a recruiter's own LinkedIn account through Unipile Hosted Auth (credentials method only, Classic product only, no proxy/country override), stores nothing but the Unipile account id and status, keeps the API key server-side, receives status changes through signed webhooks, and exposes `/settings/linkedin` with health, last sync, account-scope usage, pause/resume and disconnect. Search, profile copying, invitations and messaging are **not** implemented and are guarded by server-side flags that are off. **Phase 1 automates no LinkedIn action, but it still creates a third-party-controlled LinkedIn session, so it is not policy-safe by default (§D.5): it may only be activated after written owner override + legal/policy approval.**
 
 ### K.2 Solution shape (locked)
 
 - **Provider-agnostic seam:** `src/lib/unipile/*` only; vendor types never reach React components.
 - **No new runtime dependencies:** no SDK, no queue, no logger package, no test framework.
-- **Three new tables**, one extended table, one enum.
-- **Public surface:** exactly two unauthenticated routes (callback + webhook), both narrow and verified.
+- **Four new tables** (`LinkedInAccount`, `LinkedInAuthState`, `LinkedInAccountUsage`, `LinkedInWebhookEvent`), one extended table (`AuditLog`), one enum.
+- **Public surface:** exactly two unauthenticated routes (callback + webhook), both narrow and verified — callback consumes a DB nonce, webhook verifies an HMAC over raw bytes.
 
 ### K.3 Environment variables
 
 ```dotenv
-# .env.example additions
+# .env.example additions — Phase 1
 UNIPILE_API_BASE=https://api.unipile.com/v2
 UNIPILE_API_KEY=
 UNIPILE_WEBHOOK_SECRET=
-LINKEDIN_MODULE_ENABLED=false
+LINKEDIN_MODULE_ENABLED=false        # must stay false until §D.5 is signed
 LINKEDIN_ALLOWED_PRODUCTS=classic
 LINKEDIN_AUTH_METHOD=credentials
-LINKEDIN_SEARCH_ENABLED=false
-LINKEDIN_SEND_ENABLED=false
-LINKEDIN_DAILY_PROFILE_FETCH_CAP=50
-LINKEDIN_DAILY_INVITE_CAP=0
-LINKEDIN_STATE_SECRET=            # or reuse AUTH_SECRET
+LINKEDIN_SEARCH_ENABLED=false        # no Phase 1 code path exists
+LINKEDIN_SEND_ENABLED=false          # no Phase 1 code path exists
+
+# Phase 2+ only — do not add until the feature exists:
+# LINKEDIN_DAILY_PROFILE_FETCH_CAP=50
+# LINKEDIN_DAILY_INVITE_CAP=0
 ```
+
+No `LINKEDIN_STATE_SECRET`: state is an opaque DB-backed nonce (D13), not a signed value, so there is no client-visible signature key to manage.
 
 Rules: never `NEXT_PUBLIC_*`; `config.ts` throws a readable error only when an unconfigured route actually runs (mirrors `OPENAI_API_KEY` handling at `src/app/api/realtime/session/route.ts:29`).
 
@@ -662,25 +753,32 @@ Rules: never `NEXT_PUBLIC_*`; `config.ts` throws a readable error only when an u
 
 `npm test` → `tsx --test`:
 
-1. **Signature** — valid / invalid / expired header, tampered body, missing secret (fixtures, no network).
-2. **Error mapping** — `api/too_many_requests` → 429 + retryAfter; `provider/too_many_requests` → pause; `api/already_exists` → 409.
-3. **State** — sign/verify, tamper, expiry.
-4. **Ownership guard** — user A cannot read/delete user B's `accountId`.
-5. **Webhook idempotency** — same `evt_` twice → one row, second 200 with no side effect.
-6. **Manual E2E checklist** (real account): connect → `running` → revoke session in LinkedIn → webhook flips to `disconnected` → Reconnect works.
+1. **Signature (spec-level)** — fixture `rawBytes` + `t` + secret → `v0` recomputed as documented; negatives: tampered byte, reordered keys, extra whitespace, missing `t`, missing `v0`, `t` older than 300 s. Must run against the **exact bytes**, never a re-serialized object.
+2. **Signature (integration)** — POST a signed payload to the route handler and assert `200` + one event row; POST a tampered payload and assert `400` + zero rows.
+3. **Auth state (DB-level)** — create → consume once → second consume returns `0` rows; expired nonce rejected; concurrent `Promise.all` double-consume yields exactly one winner.
+4. **Claim protocol (DB-level)** — callback-then-webhook, webhook-then-callback, webhook-only, and expired-state cases from §I.4; assert `ownerId` is only ever set by a consumed nonce, and an unclaimed row has `ownerId = null` + `pending`.
+5. **Webhook idempotency + retries (DB-level)** — same `evt_` delivered 3× (simulating +2 s / +12 s retries) → exactly one `LinkedInWebhookEvent` row and one state transition; concurrent duplicates rely on the unique constraint, not on a read-then-write check.
+6. **Ownership isolation** — user A cannot read/delete user B's `accountId`; unclaimed rows appear in no recruiter list.
+7. **Error mapping** — `api/too_many_requests` → 429 + `retryAfter`; `provider/too_many_requests` → pause; `api/already_exists` → 409.
+8. **Manual E2E** (real account, after approval): connect → `running` → revoke session in LinkedIn → webhook flips to `disconnected` → Reconnect works.
+
+Tests 3–5 and 7 need a real Postgres (`DATABASE_URL`); they are skipped with a clear message when it is absent so `npm test` stays runnable in CI without a DB.
 
 ### K.6 Acceptance criteria (Phase 1 "done")
 
 1. `npx prisma migrate dev` applies cleanly on a fresh clone; `npm run build` and `npm run lint` pass.
-2. Recruiter connects an account and sees it `running` within ~10 s of the redirect.
-3. `account.add` webhook creates/updates the row **once** even if delivered twice.
-4. Revoking the session in LinkedIn settings flips the UI to "Reconnect required" without manual DB work.
-5. A second recruiter cannot see the first recruiter's account (covered by test).
-6. No LinkedIn credential, cookie or token exists in DB, logs or client bundle (`UNIPILE_API_KEY` absent from `.next/static`).
-7. Webhook rejects a wrong signature with `400` and records nothing but a counter.
-8. `/settings/linkedin` renders empty, error, locked, partial, disconnected states correctly on mobile + desktop per `PLANNING.md` §4.
-9. `npm test` green; every connect/disconnect/pause has an `AuditLog` row.
-10. Search / invite / message routes return `403` "not enabled" — nothing exists to call.
+2. Recruiter connects an account, sees it `running` within ~10 s of the redirect, and the row is owned by **exactly one** recruiter.
+3. **No account is ever attached without a consumed, unexpired nonce** — verified by test and by code review of the claim path (§I.4).
+4. `account.add` delivered twice (or arriving before the callback) produces exactly one row and one ownership decision.
+5. A webhook with a missing/expired/unknown `state` creates an **unclaimed** row (`ownerId = null`, `pending`) that appears in no recruiter list and is flagged for ops.
+6. Revoking the session in LinkedIn settings flips the UI to "Reconnect required" without manual DB work.
+7. A second recruiter cannot see the first recruiter's account; linking an already-connected LinkedIn identity returns the `already_exists` message without leaking the other owner.
+8. No LinkedIn credential, cookie or token exists in DB, logs or client bundle (`UNIPILE_API_KEY` absent from `.next/static`); auth-state nonces are stored hashed.
+9. Webhook rejects a wrong signature with `400` and writes nothing except a counter; verification is tested against the documented spec vectors on raw bytes.
+10. `/settings/linkedin` renders empty, pending-claim, error, locked, partial and disconnected states correctly on mobile + desktop per `PLANNING.md` §4, and shows **no** profile/invite usage counters.
+11. `npm test` green (DB-backed tests included when `DATABASE_URL` is set); every connect/disconnect/pause has an `AuditLog` row.
+12. Search / invite / message routes return `403` "not enabled" — nothing exists to call.
+13. **`LINKEDIN_MODULE_ENABLED=false` in production until §D.5 is signed**; while false, every LinkedIn route returns `503` and no redirect is issued.
 
 ### K.7 Decisions the project owner must make before code
 
@@ -692,19 +790,22 @@ Rules: never `NEXT_PUBLIC_*`; `config.ts` throws a readable error only when an u
 | 4 | Confirm Phase 1 products = `classic` only | Recruiter + Sales Navigator cannot coexist on one Unipile account |
 | 5 | Whether Unipile may be used at all before DPA/ToS review | Spend + data-processor onboarding |
 | 6 | Confirm search/send flags stay `false` this phase | Prevents scope creep into prohibited area |
+| 7 | Sign the §D.5 activation gates (four items) immediately before `LINKEDIN_MODULE_ENABLED=true` | Architecture approval ≠ activation approval |
 
 ---
 
 ## L. Phase 1 execution plan
 
-### L.1 Day-by-day (5 working days, 2 engineers)
+### L.1 Day-by-day (5-day **stretch target**, not a delivery commitment)
+
+Five working days is optimistic: it assumes webhook verification, both Auth.js gates, the migration, the claim protocol and live account testing all land first try. Treat **12 dev-days (§N)** as the estimate and the calendar week as a goal; if security testing (§K.5 items 1–5) is not finished, the week slips rather than the tests being skipped.
 
 | Day | Awais (backend) | Haris (frontend/QA) |
 |---|---|---|
 | **D1** | `0002_linkedin_accounts` migration; `config.ts`, `client.ts`, `errors.ts`, `types.ts`; error-mapping tests | `/settings/linkedin` page shell + `account-list` / `status-badge` against seed data; `app-shell.tsx` nav entry |
-| **D2** | `auth.ts` (link create + HMAC state), `POST /api/linkedin/accounts`, `GET` list, callback route, `auth.ts`/`proxy.ts` exemptions | `connect-button.tsx`; loading / 503 / 409 / empty states; mobile pass |
-| **D3** | `accounts.ts` (get/sync/delete/pause), remaining routes, ownership guard + tests, `audit.ts` | `account-actions.tsx` + server actions, confirm dialogs, reconnect flow, notices |
-| **D4** | `webhooks.ts` (verify + idempotency), `POST /api/webhooks/unipile`, event→action map, usage counters, health extension | Consolidated detail view: health, last sync, usage, last error; copy per §4 UI lock |
+| **D2** | `auth.ts` (link create + DB nonce), `POST /api/linkedin/accounts`, `GET` list, callback + claim, `auth.ts`/`proxy.ts` exemptions | `connect-button.tsx`; loading / 503 / 409 / empty states; mobile pass |
+| **D3** | `accounts.ts` (get/sync/delete/pause/claim), remaining routes, ownership guard + auth-state/claim tests, `audit.ts` | `account-actions.tsx` + server actions, confirm dialogs, reconnect flow, notices |
+| **D4** | `webhooks.ts` (raw-byte verify + idempotency), `POST /api/webhooks/unipile`, event→action map, account-scope usage, health extension | Consolidated detail view: health, last sync, usage, last error; copy per §4 UI lock |
 | **D5** | Register endpoint in Unipile, live connect/disconnect/reconnect on a real account, `npm test`, lint/build, runbook notes | Full UI pass (desktop + mobile), empty/error/locked states, acceptance sign-off |
 
 ### L.2 Dependencies / blockers
@@ -732,18 +833,20 @@ Assumptions: 2 engineers, codebase as inspected, vendor tenant + key available o
 
 | Phase | DB | Backend | Frontend | Integration test | Security test | Deploy | **Total** |
 |---|---|---|---|---|---|---|---|
-| **1 — Account foundation** | 1.0 | 3.5 | 2.5 | 1.5 | 1.0 | 1.0 | **10.5 d** (8–11) |
+| **1 — Account foundation** | 1.5 | 4.0 | 2.5 | 2.0 | 1.0 | 1.0 | **12 d** (10–13) |
 | **2 — Candidate data** | 1.5 | 6.0 | 5.0 | 2.5 | 1.0 | 1.0 | **17 d** (14–20) |
 | **3 — Outreach** | 1.0 | 4.5 | 3.5 | 2.0 | 2.0 | 1.0 | **14 d** (12–17) |
 | **4 — Production** | 0.5 | 3.0 | 3.0 | 1.5 | 2.0 | 1.5 | **11.5 d** |
 
 Calibration: one sprint ≈ 10 dev-days for this team and already contains voice/shortlist work — **Phase 1 alone fills a sprint**; Phases 2–4 are 3–4 more sprints. Phase 3 carries the highest legal risk per dev-day.
 
+**Timeline honesty:** **12 d (10–13)** is the Phase 1 estimate after adding the DB-backed auth state, the claim protocol and DB-level webhook tests. The 5-day calendar in §L is a *stretch target*, not a commitment; the delta is single-owner work (signature verification against spec vectors, both Auth.js gates, migration, live-account verification) that does not parallelise well across two engineers.
+
 ---
 
 ## O. Open questions
 
-1. **Is the `PLANNING.md` rejection formally overridden** — by whom, in writing, with which liability owner? (Phase 1 cannot start otherwise.)
+1. **Is the `PLANNING.md` rejection formally overridden** — by whom, in writing, with which liability owner? (`PLANNING.md` blocks the *build*; §D.5 separately gates the *activation*.)
 2. Has anyone reviewed Unipile's Terms (French law, Roanne jurisdiction, no visible LinkedIn indemnity) and DPA (EU storage, optional non-EU transit proxies) for our Pakistan/EU data flow?
 3. Confirm **credentials-only** connection and **classic-only** product for Phase 1 — accepting that Recruiter may need a different method later and that Recruiter + Sales Navigator require **two separate Unipile accounts**.
 4. Do we adopt Unipile's ceilings (50 invites/day, 10/min · 100/day per route) as our product limits, and who sets recruiter-visible daily budgets?
@@ -758,11 +861,12 @@ Calibration: one sprint ≈ 10 dev-days for this team and already contains voice
 
 ## P. Final recommendation
 
-1. **Approve Phase 1 only** — account connection, status sync, signed webhooks, usage counters, pause/resume, audit, `/settings/linkedin`. Useful on its own (recruiter account registry + health + audit), builds every reusable seam, and **automates nothing on LinkedIn**.
-2. **Keep both flags off** (`LINKEDIN_SEARCH_ENABLED`, `LINKEDIN_SEND_ENABLED`) so "technically possible" never silently becomes "shipped".
-3. **Treat search, profile copying, invitations and messaging as a separate owner-signed decision**, defaulting to the licensed-data + human-Send path already written in `PLANNING.md` §12; build fit-scoring and drafting once so they serve either provider.
-4. **Do not** let Phase 1 grow into "Safe-Limits" tooling: no randomized delays, warm-up ramps, proxy/country overrides, cookie/UniLogin session capture. Those change detection odds, not permission.
-5. **Start the DPA/ToS review in parallel** — it is the real gate for Phases 2–3 and is cheaper to discover before the schema exists.
+1. **Approve the architecture, not the activation.** The provider seam, the data model, the signed-webhook design and the claim protocol are sound and reusable; the phase itself stays dark until §D.5 is signed.
+2. **Phase 1 is not "low risk" — say so out loud.** It automates no LinkedIn action, but it still creates a third-party-controlled LinkedIn session. Consent, caps and pause controls are safeguards, not permission.
+3. **Keep the retained decisions exactly as written** (D1–D15), especially: server-only API key, provider abstraction, nullable `ownerId` + nonce claim, HMAC over raw bytes, `externalEventId` idempotency, `AuditLog` extension, zero new runtime dependencies.
+4. **Ship no profile/invite/search usage UI in Phase 1**; budgets belong to the features that consume them.
+5. **Treat search, profile copying, invitations and messaging as a separate owner-signed decision**, defaulting to the licensed-data + human-Send path already written in `PLANNING.md` §12; build fit-scoring and drafting once so they serve either provider.
+6. **Start the DPA/ToS review now, in parallel** — it is the real gate for Phase 1 activation *and* Phases 2–3, and it is cheaper to discover before the schema exists.
 
 ---
 
@@ -773,5 +877,13 @@ Calibration: one sprint ≈ 10 dev-days for this team and already contains voice
 - Unipile commercial/legal: `unipile.com/linkedin-api/`, `/pricing/`, `/terms-of-use/`, `/security-compliance/`.
 - LinkedIn: User Agreement (effective 3 Nov 2025), Help "Prohibited software and extensions".
 
-**Status: planning only — no code written, no application files modified, no packages installed, no credentials requested, no Unipile account connected.**
+**Status: planning only — rev. 2 (post-review).** No code written, no application files modified, no packages installed, no credentials requested, no Unipile account connected.
+
+**Revision 2 changes (technical-lead review):**
+1. §D.5 added — Phase 1 is *not* policy-safe; activation requires written owner override + legal/policy approval + liability acceptance + recruiter disclosure.
+2. Auth state is now an opaque, single-use, DB-backed nonce (`LinkedInAuthState`), not a signed value (D13); `LINKEDIN_STATE_SECRET` removed.
+3. Ownership claim protocol added (§I.4) — `ownerId` is nullable and no account is attached without a consumed, unexpired nonce (D14); callback vs `account.add` race matrix.
+4. Webhook handler verifies HMAC over **raw bytes** (`arrayBuffer`) and is tested against documented spec vectors; DB-level tests added for state consumption, claim ordering, idempotency and retries.
+5. Profile/invite usage caps and counters removed from Phase 1 env, UI and safeguards; they return with the features that consume them.
+6. Phase 1 estimate corrected 10.5 d → **12 d (10–13)**; the 5-day calendar is a stretch target, not a commitment.
 

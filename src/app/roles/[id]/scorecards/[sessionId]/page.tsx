@@ -1,0 +1,190 @@
+import Link from "next/link";
+import { notFound } from "next/navigation";
+import { auth } from "@/auth";
+import { AppShell } from "@/components/app-shell";
+import { Panel } from "@/components/ui/panel";
+import { prisma } from "@/lib/prisma";
+import { englishCaption } from "@/lib/english-caption";
+import type { ScoreCategory, ScoreHighlights } from "@/lib/score";
+import { DeleteScorecard } from "./delete-scorecard";
+import { ScorecardPanels } from "./scorecard-panels";
+
+function asCategories(value: unknown): ScoreCategory[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((item) => {
+    if (!item || typeof item !== "object") return [];
+    const row = item as Record<string, unknown>;
+    const name = typeof row.name === "string" ? row.name : "";
+    if (!name) return [];
+    return [
+      {
+        name,
+        score: typeof row.score === "number" ? row.score : 0,
+        weight: typeof row.weight === "number" ? row.weight : 0,
+        note: typeof row.note === "string" ? row.note : "",
+      },
+    ];
+  });
+}
+
+function asFlags(value: unknown) {
+  return Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
+}
+
+function asHighlights(value: unknown): ScoreHighlights {
+  const row = value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
+  const quotes = Array.isArray(row.quotes)
+    ? row.quotes.flatMap((item) => {
+        if (!item || typeof item !== "object") return [];
+        const quote = item as Record<string, unknown>;
+        if (typeof quote.quote !== "string" || !englishCaption(quote.quote)) return [];
+        return [{ quote: quote.quote, why: typeof quote.why === "string" ? quote.why : "" }];
+      })
+    : [];
+  return {
+    summary: typeof row.summary === "string" ? row.summary : "",
+    quotes,
+    callCostUsd: typeof row.callCostUsd === "number" ? row.callCostUsd : 0,
+    scoringCostUsd: typeof row.scoringCostUsd === "number" ? row.scoringCostUsd : 0,
+    scoringUsage: { inputTokens: 0, outputTokens: 0, cachedTokens: 0 },
+  };
+}
+
+function asLines(value: unknown) {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((item) => {
+    if (!item || typeof item !== "object") return [];
+    const row = item as { role?: unknown; text?: unknown };
+    const text = englishCaption(typeof row.text === "string" ? row.text : "");
+    if (!text) return [];
+    return [{ role: row.role === "candidate" ? "Candidate" : "Interviewer", text }];
+  });
+}
+
+function money(value: number) {
+  return `$${value.toFixed(6)}`;
+}
+
+function firstParam(value: string | string[] | undefined) {
+  return Array.isArray(value) ? value[0] ?? "" : value ?? "";
+}
+
+export default async function ScorecardPage({
+  params,
+  searchParams,
+}: {
+  params: Promise<{ id: string; sessionId: string }>;
+  searchParams: Promise<{ [key: string]: string | string[] | undefined }>;
+}) {
+  const session = await auth();
+  const { id, sessionId } = await params;
+  const tab = firstParam((await searchParams).tab);
+  const role = await prisma.role.findUnique({ where: { id } });
+  if (!role || !session?.user?.id || role.ownerId !== session.user.id) notFound();
+
+  const interview = await prisma.interviewSession.findFirst({
+    where: { id: sessionId, roleId: role.id },
+    include: { candidate: true, score: true, cost: true },
+  });
+  if (!interview) notFound();
+
+  const categories = asCategories(interview.score?.categoryScoresJson);
+  const flags = asFlags(interview.score?.redFlagsJson);
+  const highlights = asHighlights(interview.score?.highlightsJson);
+  const lines = asLines(interview.transcriptJson);
+  const callCost = interview.cost ? Number(interview.cost.costUsd) : highlights.callCostUsd;
+  const totalCost =
+    interview.score?.apiCostUsd != null ? Number(interview.score.apiCostUsd) : callCost;
+  const hasAudio = Boolean(interview.audioUrl);
+
+  return (
+    <AppShell email={session.user.email}>
+      <main>
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div>
+            <p className="text-[16px] font-medium leading-6 text-accent">Scorecard</p>
+            <h1 className="mt-2 text-[40px] font-semibold leading-[48px] md:text-[44px] md:leading-[52px]">
+              {interview.candidate.name}
+            </h1>
+            <p className="mt-3 text-[18px] leading-7">
+              {role.title} · {interview.status}
+              {interview.durationSec != null ? ` · ${interview.durationSec}s` : ""}
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-3">
+            <Link
+              href={`/roles/${role.id}/scorecards`}
+              className="inline-flex h-12 cursor-pointer items-center rounded-lg border border-border bg-surface px-5 text-[18px] font-medium leading-7 hover:bg-bg"
+            >
+              Back to scorecards
+            </Link>
+            <DeleteScorecard sessionId={interview.id} roleId={role.id} name={interview.candidate.name} />
+          </div>
+        </div>
+
+        <div className="mt-8 grid items-start gap-8 xl:grid-cols-[minmax(0,1fr)_320px]">
+          <div className="flex flex-col gap-8">
+            <Panel className="p-6">
+              <h2 className="text-[24px] font-semibold leading-8">Result</h2>
+              <p className="mt-4 text-[64px] font-semibold leading-none tabular-nums">
+                {interview.score?.totalScore ?? "—"}
+              </p>
+              <p className="mt-3 text-[18px] leading-7 text-secondary">Out of 100</p>
+              {highlights.summary ? (
+                <p className="mt-6 text-[18px] leading-7">{highlights.summary}</p>
+              ) : (
+                <p className="mt-6 text-[18px] leading-7 text-secondary">Scoring has not finished for this call.</p>
+              )}
+            </Panel>
+
+            <ScorecardPanels
+              initialTab={tab}
+              categories={categories}
+              quotes={highlights.quotes}
+              lines={lines}
+            />
+          </div>
+
+          <aside className="flex flex-col gap-8 xl:sticky xl:top-8">
+            <Panel className="p-6">
+              <h2 className="text-[24px] font-semibold leading-8">Recording</h2>
+              {hasAudio ? (
+                <audio
+                  className="mt-4 w-full"
+                  controls
+                  preload="metadata"
+                  src={`/api/interviews/${interview.id}/audio`}
+                >
+                  Your browser cannot play this recording.
+                </audio>
+              ) : (
+                <p className="mt-4 text-[18px] leading-7 text-secondary">No recording saved for this screen.</p>
+              )}
+            </Panel>
+            <Panel className="p-6">
+              <h2 className="text-[24px] font-semibold leading-8">Red flags</h2>
+              {flags.length === 0 ? (
+                <p className="mt-4 text-[18px] leading-7 text-secondary">None recorded.</p>
+              ) : (
+                <ul className="mt-4 flex flex-col gap-3">
+                  {flags.map((flag) => (
+                    <li key={flag} className="text-[18px] leading-7">
+                      {flag}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </Panel>
+            <Panel className="p-6">
+              <h2 className="text-[24px] font-semibold leading-8">API cost</h2>
+              <p className="mt-4 text-[18px] leading-7">Call {money(callCost)}</p>
+              <p className="mt-2 text-[18px] leading-7">Scoring {money(highlights.scoringCostUsd)}</p>
+              <p className="mt-4 text-[24px] font-semibold tabular-nums leading-8">{money(totalCost)}</p>
+              <p className="mt-2 text-[16px] leading-6 text-secondary">Logged for this screen.</p>
+            </Panel>
+          </aside>
+        </div>
+      </main>
+    </AppShell>
+  );
+}

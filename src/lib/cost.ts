@@ -88,3 +88,22 @@ export function costUsd(model: string, usage: UsageTotals): number {
   const transcription = (usage.transcriptionSeconds / 60) * 0.017;
   return Number((realtime + transcription).toFixed(6));
 }
+
+const LUNA_RATES = {
+  input: 0.1,
+  cached: 0.01,
+  output: 0.5,
+};
+
+export function chatCostUsd(usage: {
+  inputTokens: number;
+  outputTokens: number;
+  cachedTokens: number;
+}): number {
+  const cached = Math.min(Math.max(usage.cachedTokens, 0), Math.max(usage.inputTokens, 0));
+  const uncached = Math.max(usage.inputTokens - cached, 0);
+  const usd =
+    (uncached * LUNA_RATES.input + cached * LUNA_RATES.cached + usage.outputTokens * LUNA_RATES.output) /
+    1_000_000;
+  return Number(usd.toFixed(6));
+}

@@ -34,13 +34,34 @@ enum InterviewStatus {
   expired
 }
 
+enum LinkedInAccountStatus {
+  recorded
+  inactive
+}
+
 model User {
-  id           String   @id @default(cuid())
-  email        String   @unique
-  name         String
-  passwordHash String
-  createdAt    DateTime @default(now())
-  roles        Role[]
+  id               String            @id @default(cuid())
+  email            String            @unique
+  name             String
+  passwordHash     String
+  createdAt        DateTime          @default(now())
+  roles            Role[]
+  linkedinAccounts LinkedInAccount[]
+}
+
+model LinkedInAccount {
+  id               String                @id @default(cuid())
+  ownerId          String
+  owner            User                  @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  displayName      String
+  profileUrl       String
+  linkedinMemberId String?               @unique
+  status           LinkedInAccountStatus @default(recorded)
+  createdAt        DateTime              @default(now())
+  updatedAt        DateTime              @updatedAt
+
+  @@index([ownerId])
+  @@map("linkedin_accounts")
 }
 
 model Role {
@@ -69,6 +90,7 @@ model IdealProfile {
   redFlagsJson        Json
   rubricJson          Json
   interviewScriptJson Json
+  jdJson              Json     @default("{}")
 }
 
 model CompBenchmark {

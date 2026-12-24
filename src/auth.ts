@@ -38,7 +38,14 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
   callbacks: {
     authorized({ auth, request }) {
       const path = request.nextUrl.pathname;
-      if (path.startsWith("/login") || path.startsWith("/api/auth") || path.startsWith("/api/health")) {
+      if (
+        path.startsWith("/login") ||
+        path.startsWith("/apply") ||
+        path.startsWith("/api/auth") ||
+        path.startsWith("/api/health") ||
+        path.startsWith("/api/apply") ||
+        path.startsWith("/api/realtime")
+      ) {
         return true;
       }
       return !!auth;

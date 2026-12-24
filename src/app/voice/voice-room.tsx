@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { addUsage, costUsd, emptyUsage, type UsageTotals } from "@/lib/cost";
+import { englishCaption } from "@/lib/english-caption";
 
 type Line = { role: "candidate" | "interviewer"; text: string };
 
@@ -24,12 +25,25 @@ function formatCap(total: number) {
   return `${m}:${s}`;
 }
 
-export function VoiceRoom({ capSeconds }: { capSeconds: number }) {
-  const [consent, setConsent] = useState(false);
+export function VoiceRoom({
+  capSeconds,
+  title = "Voice screen",
+  subtitle = "Short voice screen",
+  consentLocked = false,
+  allowRetry = true,
+}: {
+  capSeconds: number;
+  title?: string;
+  subtitle?: string;
+  consentLocked?: boolean;
+  allowRetry?: boolean;
+}) {
+  const [consent, setConsent] = useState(consentLocked);
   const [status, setStatus] = useState<"idle" | "connecting" | "live" | "ended" | "error">("idle");
   const [error, setError] = useState<string | null>(null);
   const [elapsed, setElapsed] = useState(0);
   const [lines, setLines] = useState<Line[]>([]);
+  const [draft, setDraft] = useState<Line | null>(null);
   const [result, setResult] = useState<{ durationSec: number; costUsd: number } | null>(null);
 
   const pcRef = useRef<RTCPeerConnection | null>(null);
@@ -53,12 +67,13 @@ export function VoiceRoom({ capSeconds }: { capSeconds: number }) {
   const liveCost = useMemo(() => costUsd("gpt-realtime-2.1-mini", usageRef.current), [lines, elapsed]);
   const transcriptRef = useRef<HTMLDivElement | null>(null);
   const capLabel = formatCap(capSeconds);
+  const draftRef = useRef<Line | null>(null);
 
   useEffect(() => {
     const pane = transcriptRef.current;
     if (!pane) return;
     pane.scrollTop = pane.scrollHeight;
-  }, [lines]);
+  }, [lines, draft]);
 
   useEffect(() => {
     return () => {
@@ -81,11 +96,24 @@ export function VoiceRoom({ capSeconds }: { capSeconds: number }) {
   }, [status, capSeconds]);
 
   function pushLine(role: Line["role"], text: string) {
-    const clean = text.trim();
+    const clean = englishCaption(text);
     if (!clean) return;
-    const next = [...linesRef.current, { role, text: clean }];
+    const last = linesRef.current[linesRef.current.length - 1];
+    const next =
+      last && last.role === role && (clean.startsWith(last.text) || last.text.startsWith(clean))
+        ? [...linesRef.current.slice(0, -1), { role, text: clean.length >= last.text.length ? clean : last.text }]
+        : [...linesRef.current, { role, text: clean }];
     linesRef.current = next;
     setLines(next);
+    draftRef.current = null;
+    setDraft(null);
+  }
+
+  function setLiveDraft(role: Line["role"], text: string) {
+    const clean = englishCaption(text);
+    const next = clean ? { role, text: clean } : null;
+    draftRef.current = next;
+    setDraft(next);
   }
 
   function deviceKind() {
@@ -153,7 +181,9 @@ export function VoiceRoom({ capSeconds }: { capSeconds: number }) {
     setError(null);
     setResult(null);
     setLines([]);
+    setDraft(null);
     linesRef.current = [];
+    draftRef.current = null;
     usageRef.current = emptyUsage();
     endingRef.current = false;
     abortRef.current = false;
@@ -234,6 +264,11 @@ export function VoiceRoom({ capSeconds }: { capSeconds: number }) {
   function handleEvent(payload: Record<string, unknown>) {
     const type = String(payload.type ?? "");
 
+    if (type === "conversation.item.input_audio_transcription.delta") {
+      const current = draftRef.current?.role === "candidate" ? draftRef.current.text : "";
+      setLiveDraft("candidate", `${current}${String(payload.delta ?? "")}`);
+    }
+
     if (type === "conversation.item.input_audio_transcription.completed") {
       pushLine("candidate", String(payload.transcript ?? ""));
       const usage = payload.usage as { seconds?: number } | undefined;
@@ -245,7 +280,15 @@ export function VoiceRoom({ capSeconds }: { capSeconds: number }) {
       }
     }
 
-    if (type === "response.output_audio_transcript.done") {
+    if (
+      type === "response.output_audio_transcript.delta" ||
+      type === "response.audio_transcript.delta"
+    ) {
+      const current = draftRef.current?.role === "interviewer" ? draftRef.current.text : "";
+      setLiveDraft("interviewer", `${current}${String(payload.delta ?? "")}`);
+    }
+
+    if (type === "response.output_audio_transcript.done" || type === "response.audio_transcript.done") {
       pushLine("interviewer", String(payload.transcript ?? ""));
     }
 
@@ -316,27 +359,38 @@ export function VoiceRoom({ capSeconds }: { capSeconds: number }) {
       : status === "connecting"
         ? "Allow the microphone if the browser asks."
         : status === "ended"
-          ? result
-            ? `This call lasted ${result.durationSec} seconds.`
-            : "The call has ended."
+          ? allowRetry
+            ? result
+              ? `This call lasted ${result.durationSec} seconds.`
+              : "The call has ended."
+            : "Thank you. Your first-round voice screen is finished. You can close this tab."
           : status === "error"
             ? "Fix the problem below, then start again."
+            : consentLocked
+            ? `This call lasts ${capLabel}. Press start when you are ready.`
             : `This call lasts ${capLabel}. Check the box, then start.`;
 
   return (
     <div className="grid gap-6 lg:grid-cols-[minmax(0,420px)_minmax(0,1fr)]">
       <section className="rounded-xl border border-border bg-surface p-6 md:p-8">
-        <h1 className="text-[36px] font-semibold leading-[44px] md:text-[40px] md:leading-[48px]">Head of Sales</h1>
-        <p className="mt-2 text-[18px] leading-7 text-text">Short voice screen</p>
+        <h1 className="text-[36px] font-semibold leading-[44px] md:text-[40px] md:leading-[48px]">{title}</h1>
+        <p className="mt-2 text-[18px] leading-7 text-text">{subtitle}</p>
 
         <p className="mt-8 text-[18px] font-medium leading-7 text-accent">{statusLabel}</p>
-        <p className="mt-6 text-[64px] font-semibold leading-none tabular-nums text-text md:text-[72px]">
-          {formatTime(status === "ended" ? 0 : remaining)}
-        </p>
-        <p className="mt-3 text-[18px] leading-7 text-text">Time left</p>
+        {status === "ended" && !allowRetry ? null : (
+          <>
+            <p className="mt-6 text-[64px] font-semibold leading-none tabular-nums text-text md:text-[72px]">
+              {formatTime(status === "ended" ? 0 : remaining)}
+            </p>
+            <p className="mt-3 text-[18px] leading-7 text-text">
+              Time left
+              {status === "live" ? ` · ${formatTime(elapsed)} elapsed` : ""}
+            </p>
+          </>
+        )}
         <p className="mt-4 text-[18px] leading-7 text-text">{helpText}</p>
 
-        {status === "idle" || status === "error" || status === "ended" ? (
+        {(status === "idle" || status === "error" || status === "ended") && !consentLocked ? (
           <label className="mt-8 flex cursor-pointer items-start gap-3 text-[18px] leading-7 text-text">
             <input
               type="checkbox"
@@ -355,7 +409,7 @@ export function VoiceRoom({ capSeconds }: { capSeconds: number }) {
             <Button type="button" variant="secondary" onClick={() => void endCall("user")} className="w-full">
               End call
             </Button>
-          ) : (
+          ) : status === "ended" && !allowRetry ? null : (
             <Button type="button" disabled={!consent} onClick={() => void startCall()} className="w-full">
               {status === "ended" ? "Start another call" : "Start call"}
             </Button>
@@ -366,7 +420,7 @@ export function VoiceRoom({ capSeconds }: { capSeconds: number }) {
       <section className="flex h-[520px] max-h-[520px] flex-col overflow-hidden rounded-xl border border-border bg-surface p-6 md:p-8">
         <h2 className="shrink-0 text-[24px] font-semibold leading-8">Conversation</h2>
         <div ref={transcriptRef} className="mt-4 min-h-0 flex-1 overflow-y-auto">
-          {lines.length === 0 ? (
+          {lines.length === 0 && !draft ? (
             <p className="text-[18px] leading-7 text-text">
               {status === "live" || status === "connecting"
                 ? "Waiting for speech."
@@ -393,6 +447,26 @@ export function VoiceRoom({ capSeconds }: { capSeconds: number }) {
                   </li>
                 );
               })}
+              {draft ? (
+                <li className={`flex ${draft.role === "candidate" ? "justify-end" : "justify-start"}`}>
+                  <div
+                    className={`max-w-[78%] px-4 py-3 opacity-80 ${
+                      draft.role === "candidate"
+                        ? "rounded-2xl rounded-br-md bg-accent text-accent-ink"
+                        : "rounded-2xl rounded-bl-md border border-border bg-bg text-text"
+                    }`}
+                  >
+                    <p
+                      className={`text-[14px] font-medium leading-5 ${
+                        draft.role === "candidate" ? "text-accent-ink" : "text-text"
+                      }`}
+                    >
+                      {draft.role === "candidate" ? "You" : "Interviewer"}
+                    </p>
+                    <p className="mt-1 text-[18px] leading-7">{draft.text}</p>
+                  </div>
+                </li>
+              ) : null}
             </ol>
           )}
         </div>
