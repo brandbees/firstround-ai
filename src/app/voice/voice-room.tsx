@@ -41,6 +41,7 @@ export function VoiceRoom({
 }) {
   const [consent, setConsent] = useState(consentLocked);
   const [status, setStatus] = useState<"idle" | "connecting" | "live" | "ended" | "error">("idle");
+  const [connected, setConnected] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [elapsed, setElapsed] = useState(0);
   const [lines, setLines] = useState<Line[]>([]);
@@ -65,8 +66,10 @@ export function VoiceRoom({
   const connectMsRef = useRef<number | null>(null);
   const recordedAtRef = useRef<number | null>(null);
   const connectedRef = useRef(false);
+  const clockStartedRef = useRef(false);
   const connectTimerRef = useRef<number | null>(null);
   const dropTimerRef = useRef<number | null>(null);
+  const speechWaitTimerRef = useRef<number | null>(null);
 
   const remaining = Math.max(capSeconds - elapsed, 0);
   const liveCost = useMemo(() => costUsd("gpt-realtime-2.1-mini", usageRef.current), [lines, elapsed]);
@@ -139,7 +142,7 @@ export function VoiceRoom({
     return types.find((type) => MediaRecorder.isTypeSupported(type)) ?? "";
   }
 
-  async function startRecorder(mic: MediaStream) {
+  async function prepareMix(mic: MediaStream) {
     const ctx = new AudioContext();
     if (ctx.state === "suspended") await ctx.resume();
     const dest = ctx.createMediaStreamDestination();
@@ -147,6 +150,11 @@ export function VoiceRoom({
     mixRef.current = ctx;
     mixDestRef.current = dest;
     chunksRef.current = [];
+  }
+
+  function startRecorder() {
+    const dest = mixDestRef.current;
+    if (!dest || recorderRef.current) return;
     const mime = pickMime();
     const recorder = mime ? new MediaRecorder(dest.stream, { mimeType: mime }) : new MediaRecorder(dest.stream);
     recorder.ondataavailable = (event) => {
@@ -194,8 +202,10 @@ export function VoiceRoom({
   function clearConnectTimers() {
     if (connectTimerRef.current) window.clearTimeout(connectTimerRef.current);
     if (dropTimerRef.current) window.clearTimeout(dropTimerRef.current);
+    if (speechWaitTimerRef.current) window.clearTimeout(speechWaitTimerRef.current);
     connectTimerRef.current = null;
     dropTimerRef.current = null;
+    speechWaitTimerRef.current = null;
   }
 
   function stopMedia() {
@@ -227,14 +237,46 @@ export function VoiceRoom({
     });
   }
 
-  function markLive() {
+  function markConnected() {
     if (connectedRef.current || endingRef.current || abortRef.current) return;
     connectedRef.current = true;
-    clearConnectTimers();
-    startedAtRef.current = Date.now();
+    setConnected(true);
+    if (connectTimerRef.current) window.clearTimeout(connectTimerRef.current);
+    connectTimerRef.current = null;
     connectMsRef.current = connectStartedRef.current ? Date.now() - connectStartedRef.current : null;
+    startRecorder();
+    const sessionId = sessionIdRef.current;
+    if (sessionId) {
+      void fetch("/api/realtime/live", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ sessionId, phase: "connected" }),
+      }).catch(() => undefined);
+    }
+    if (!speechWaitTimerRef.current) {
+      speechWaitTimerRef.current = window.setTimeout(() => {
+        startInterviewClock();
+      }, 20000);
+    }
+  }
+
+  function startInterviewClock() {
+    if (clockStartedRef.current || endingRef.current || abortRef.current) return;
+    clockStartedRef.current = true;
+    if (speechWaitTimerRef.current) window.clearTimeout(speechWaitTimerRef.current);
+    speechWaitTimerRef.current = null;
+    startRecorder();
+    startedAtRef.current = Date.now();
     setElapsed(0);
     setStatus("live");
+    const sessionId = sessionIdRef.current;
+    if (sessionId) {
+      void fetch("/api/realtime/live", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ sessionId }),
+      }).catch(() => undefined);
+    }
   }
 
   function failConnection(message: string) {
@@ -254,6 +296,8 @@ export function VoiceRoom({
     endingRef.current = false;
     abortRef.current = false;
     connectedRef.current = false;
+    clockStartedRef.current = false;
+    setConnected(false);
     connectStartedRef.current = Date.now();
     connectMsRef.current = null;
     sessionIdRef.current = null;
@@ -275,7 +319,7 @@ export function VoiceRoom({
         return;
       }
       micRef.current = mic;
-      await startRecorder(mic);
+      await prepareMix(mic);
 
       const pc = new RTCPeerConnection({ iceServers: iceData.iceServers ?? [] });
       pcRef.current = pc;
@@ -290,16 +334,17 @@ export function VoiceRoom({
         if (ctx && dest) {
           ctx.createMediaStreamSource(event.streams[0]).connect(dest);
         }
+        startRecorder();
       };
       pc.onconnectionstatechange = () => {
-        if (pc.connectionState === "connected") markLive();
+        if (pc.connectionState === "connected") markConnected();
         if (pc.connectionState === "failed") {
           failConnection("The voice connection failed. Check your network, then start again.");
         }
       };
       pc.oniceconnectionstatechange = () => {
         if (pc.iceConnectionState === "connected" || pc.iceConnectionState === "completed") {
-          markLive();
+          markConnected();
         }
         if (pc.iceConnectionState === "failed") {
           failConnection("The voice connection failed. Check your network, then start again.");
@@ -318,7 +363,7 @@ export function VoiceRoom({
 
       const dc = pc.createDataChannel("oai-events");
       dcRef.current = dc;
-      dc.onopen = () => markLive();
+      dc.onopen = () => markConnected();
       dc.onmessage = (event) => {
         const payload = JSON.parse(event.data) as Record<string, unknown>;
         handleEvent(payload);
@@ -395,10 +440,12 @@ export function VoiceRoom({
     ) {
       const current = draftRef.current?.role === "interviewer" ? draftRef.current.text : "";
       setLiveDraft("interviewer", `${current}${String(payload.delta ?? "")}`);
+      startInterviewClock();
     }
 
     if (type === "response.output_audio_transcript.done" || type === "response.audio_transcript.done") {
       pushLine("interviewer", String(payload.transcript ?? ""));
+      startInterviewClock();
     }
 
     if (type === "response.done") {
@@ -451,6 +498,8 @@ export function VoiceRoom({
     if (reason === "error") {
       sessionIdRef.current = null;
       connectedRef.current = false;
+      clockStartedRef.current = false;
+      setConnected(false);
       setStatus("error");
       return;
     }
@@ -460,8 +509,10 @@ export function VoiceRoom({
   const statusLabel =
     status === "live"
       ? "Call in progress"
-      : status === "connecting"
-        ? "Connecting the mic"
+        : status === "connecting"
+        ? connected
+          ? "Waiting for the interviewer"
+          : "Connecting the mic"
         : status === "ended"
           ? "Call finished"
           : status === "error"
@@ -472,7 +523,9 @@ export function VoiceRoom({
     status === "live"
       ? "Speak normally. The call ends when time runs out, or when you press End call."
       : status === "connecting"
-        ? "Allow the microphone if the browser asks. Waiting for the voice connection."
+        ? connected
+          ? "The timer starts when the interviewer begins speaking."
+          : "Allow the microphone if the browser asks. Waiting for the voice connection."
         : status === "ended"
           ? allowRetry
             ? result

@@ -14,6 +14,33 @@ export function armInterviewCap(sessionId: string, openaiCallId: string | null) 
   }, capMs);
 }
 
+export function armConnectWatchdog(sessionId: string, openaiCallId: string | null) {
+  setTimeout(() => {
+    void abortIfNeverLive(sessionId, openaiCallId);
+  }, 90000);
+}
+
+async function abortIfNeverLive(sessionId: string, openaiCallId: string | null) {
+  const interview = await prisma.interviewSession.findUnique({
+    where: { id: sessionId },
+    include: { events: { where: { type: { in: ["connected", "clock_start"] } }, take: 1 } },
+  });
+  if (!interview || interview.status !== "in_progress" || interview.events.length > 0) return;
+
+  await hangupOpenAiCall(openaiCallId ?? interview.openaiCallId);
+  await prisma.interviewSession.update({
+    where: { id: sessionId },
+    data: { status: "aborted", endedAt: new Date() },
+  });
+  await prisma.interviewEvent.create({
+    data: {
+      sessionId,
+      type: "connect_timeout",
+      payloadJson: { waitedSec: 90 },
+    },
+  });
+}
+
 export async function expireInterviewIfLive(sessionId: string) {
   const interview = await prisma.interviewSession.findUnique({
     where: { id: sessionId },

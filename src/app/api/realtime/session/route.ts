@@ -5,7 +5,7 @@ import { interviewCapSeconds } from "@/lib/cap";
 import { interviewIceServers } from "@/lib/ice-servers";
 import { candidateReady } from "@/lib/apply-access";
 import { readApplySession } from "@/lib/apply-cookie";
-import { armInterviewCap } from "@/lib/interview-cap";
+import { armConnectWatchdog, armInterviewCap } from "@/lib/interview-cap";
 import { prisma } from "@/lib/prisma";
 import { realtimeInstructions } from "@/lib/realtime-prompt";
 import { SEED_ROLE_SLUG } from "@/lib/seed-role";
@@ -190,7 +190,15 @@ export async function POST(request: Request) {
       payloadJson: { model: MODEL, openaiMs: Date.now() - openaiStarted },
     },
   });
-  armInterviewCap(interview.id, openaiCallId);
+  armConnectWatchdog(interview.id, openaiCallId);
+  setTimeout(() => {
+    void prisma.interviewSession
+      .findUnique({ where: { id: interview.id }, select: { status: true, openaiCallId: true } })
+      .then((row) => {
+        if (row?.status === "in_progress") armInterviewCap(interview.id, row.openaiCallId);
+      })
+      .catch(() => undefined);
+  }, 90000);
 
   return NextResponse.json({
     sessionId: interview.id,
