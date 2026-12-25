@@ -25,6 +25,9 @@ jobs:
       - run: npm ci
         env:
           DATABASE_URL: postgresql://firstround:firstround@127.0.0.1:5432/firstround
+      - run: npx next typegen
+        env:
+          DATABASE_URL: postgresql://firstround:firstround@127.0.0.1:5432/firstround
       - run: npx tsc --noEmit
         env:
           DATABASE_URL: postgresql://firstround:firstround@127.0.0.1:5432/firstround
