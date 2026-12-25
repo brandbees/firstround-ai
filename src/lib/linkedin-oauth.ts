@@ -1,11 +1,13 @@
 import { createHmac, randomBytes, timingSafeEqual } from "crypto";
 import { cookies } from "next/headers";
+import type { NextResponse } from "next/server";
 
 export const LINKEDIN_STATE_COOKIE = "fr_li_oauth";
 export const LINKEDIN_PREFILL_COOKIE = "fr_li_prefill";
 
 const STATE_MAX_AGE = 60 * 10;
 const PREFILL_MAX_AGE = 60 * 30;
+const RESTORE_MAX_AGE_MS = 60 * 60 * 24 * 7 * 1000;
 
 function secret() {
   const value = process.env.AUTH_SECRET?.trim();
@@ -82,16 +84,46 @@ export async function readLinkedinState(nonce: string) {
   return slug;
 }
 
-export async function setLinkedinPrefill(slug: string, name: string, email: string) {
-  const payload = Buffer.from(JSON.stringify({ slug, name, email }), "utf8").toString("base64url");
-  const store = await cookies();
-  store.set(LINKEDIN_PREFILL_COOKIE, encode(payload), {
+function prefillCookieOptions() {
+  return {
     httpOnly: true,
-    sameSite: "lax",
+    sameSite: "lax" as const,
     secure: process.env.NODE_ENV === "production",
     path: "/",
     maxAge: PREFILL_MAX_AGE,
-  });
+  };
+}
+
+function encodePrefill(slug: string, name: string, email: string, linkedinUrl: string) {
+  const payload = Buffer.from(JSON.stringify({ slug, name, email, linkedinUrl }), "utf8").toString(
+    "base64url",
+  );
+  return encode(payload);
+}
+
+export async function setLinkedinPrefill(
+  slug: string,
+  name: string,
+  email: string,
+  linkedinUrl = "",
+) {
+  const store = await cookies();
+  store.set(LINKEDIN_PREFILL_COOKIE, encodePrefill(slug, name, email, linkedinUrl), prefillCookieOptions());
+}
+
+export function attachLinkedinPrefill(
+  response: NextResponse,
+  slug: string,
+  name: string,
+  email: string,
+  linkedinUrl = "",
+) {
+  response.cookies.set(
+    LINKEDIN_PREFILL_COOKIE,
+    encodePrefill(slug, name, email, linkedinUrl),
+    prefillCookieOptions(),
+  );
+  return response;
 }
 
 export async function readLinkedinPrefill(slug: string) {
@@ -103,11 +135,13 @@ export async function readLinkedinPrefill(slug: string) {
       slug?: string;
       name?: string;
       email?: string;
+      linkedinUrl?: string;
     };
     if (data.slug !== slug) return null;
     return {
       name: data.name?.trim() ?? "",
       email: data.email?.trim() ?? "",
+      linkedinUrl: data.linkedinUrl?.trim() ?? "",
     };
   } catch {
     return null;
@@ -119,8 +153,66 @@ export async function clearLinkedinPrefill() {
   store.delete(LINKEDIN_PREFILL_COOKIE);
 }
 
+export function encodeLinkedinRestore(input: {
+  slug: string;
+  candidateId?: string;
+  name?: string;
+  email?: string;
+  linkedinUrl?: string;
+}) {
+  const payload = Buffer.from(
+    JSON.stringify({
+      slug: input.slug,
+      candidateId: input.candidateId ?? "",
+      name: input.name ?? "",
+      email: input.email ?? "",
+      linkedinUrl: input.linkedinUrl ?? "",
+      exp: Date.now() + RESTORE_MAX_AGE_MS,
+    }),
+    "utf8",
+  ).toString("base64url");
+  return encode(payload);
+}
+
+export function decodeLinkedinRestore(value: string | undefined, slug: string) {
+  const payload = decode(value);
+  if (!payload) return null;
+  try {
+    const data = JSON.parse(Buffer.from(payload, "base64url").toString("utf8")) as {
+      slug?: string;
+      candidateId?: string;
+      name?: string;
+      email?: string;
+      linkedinUrl?: string;
+      exp?: number;
+    };
+    if (data.slug !== slug) return null;
+    if (!data.exp || data.exp < Date.now()) return null;
+    return {
+      candidateId: data.candidateId?.trim() ?? "",
+      name: data.name?.trim() ?? "",
+      email: data.email?.trim() ?? "",
+      linkedinUrl: data.linkedinUrl?.trim() ?? "",
+    };
+  } catch {
+    return null;
+  }
+}
+
 type TokenResponse = { access_token?: string };
 type UserInfo = { name?: string; email?: string; given_name?: string; family_name?: string };
+type BasicProfile = { vanityName?: string };
+
+async function linkedinPublicUrl(accessToken: string) {
+  const response = await fetch("https://api.linkedin.com/v2/me", {
+    headers: { Authorization: `Bearer ${accessToken}` },
+    signal: AbortSignal.timeout(4000),
+  }).catch(() => null);
+  if (!response?.ok) return "";
+  const body = (await response.json().catch(() => null)) as BasicProfile | null;
+  const vanity = body?.vanityName?.trim() ?? "";
+  return vanity ? `https://www.linkedin.com/in/${vanity}` : "";
+}
 
 export async function exchangeLinkedinCode(code: string) {
   const body = new URLSearchParams({
@@ -154,5 +246,6 @@ export async function exchangeLinkedinCode(code: string) {
   return {
     name,
     email: profile.email?.trim().toLowerCase() ?? "",
+    linkedinUrl: await linkedinPublicUrl(token.access_token),
   };
 }

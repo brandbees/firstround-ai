@@ -45,44 +45,62 @@ export function ApplyFlow({
   slug,
   linkedinEnabled,
   linkedinNotice,
+  linkedinRestore,
+  initialCandidate,
+  initialPrefill,
 }: {
   slug: string;
   linkedinEnabled: boolean;
   linkedinNotice: string | null;
+  linkedinRestore: string | null;
+  initialCandidate: Me | null;
+  initialPrefill: { name: string; email: string; linkedinUrl: string } | null;
 }) {
   const { toast } = useToast();
   const timezone = useMemo(
     () => Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC",
     [],
   );
-  const [loading, setLoading] = useState(true);
+  const seeded = initialCandidate ?? null;
+  const [loading, setLoading] = useState(!seeded && !initialPrefill);
   const [pending, setPending] = useState(false);
-  const [step, setStep] = useState<Step>("details");
-  const [name, setName] = useState("");
-  const [email, setEmail] = useState("");
-  const [linkedinUrl, setLinkedinUrl] = useState("");
-  const [consent, setConsent] = useState(false);
+  const [step, setStep] = useState<Step>(
+    seeded?.hasConsent ? (seeded.hasCv ? "ready" : "upload") : "details",
+  );
+  const [name, setName] = useState(seeded?.name ?? initialPrefill?.name ?? "");
+  const [email, setEmail] = useState(seeded?.email ?? initialPrefill?.email ?? "");
+  const [linkedinUrl, setLinkedinUrl] = useState(seeded?.linkedinUrl ?? initialPrefill?.linkedinUrl ?? "");
+  const [linkedinSignedIn, setLinkedinSignedIn] = useState(
+    Boolean(initialPrefill) || Boolean(seeded && !seeded.hasConsent),
+  );
+  const [consent, setConsent] = useState(Boolean(seeded?.hasConsent));
   const [file, setFile] = useState<File | null>(null);
-  const [me, setMe] = useState<Me | null>(null);
+  const [me, setMe] = useState<Me | null>(seeded);
   const [when, setWhen] = useState(() => localInputValue(new Date(Date.now() + 60 * 60 * 1000)));
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
-    fetch(`/api/apply/${slug}/me`)
+    const meUrl = linkedinRestore
+      ? `/api/apply/${slug}/me?rid=${encodeURIComponent(linkedinRestore)}`
+      : `/api/apply/${slug}/me`;
+    fetch(meUrl)
       .then(async (response) => {
         const body = (await response.json().catch(() => null)) as {
           candidate?: Me | null;
-          prefill?: { name?: string; email?: string } | null;
+          prefill?: { name?: string; email?: string; linkedinUrl?: string } | null;
         } | null;
         if (cancelled) return;
         const candidate = body?.candidate ?? null;
-        setMe(candidate);
         if (candidate) {
+          setMe(candidate);
           setName(candidate.name);
           setEmail(candidate.email);
           setLinkedinUrl(candidate.linkedinUrl ?? "");
           setConsent(candidate.hasConsent);
+          if (linkedinNotice === "ok" || linkedinNotice === "email" || !candidate.hasConsent) {
+            setLinkedinSignedIn(true);
+          }
           setStep(
             candidate.hasConsent
               ? candidate.hasCv
@@ -93,6 +111,8 @@ export function ApplyFlow({
         } else if (body?.prefill) {
           setName(body.prefill.name ?? "");
           setEmail(body.prefill.email ?? "");
+          setLinkedinUrl(body.prefill.linkedinUrl ?? "");
+          setLinkedinSignedIn(true);
         }
       })
       .catch(() => undefined)
@@ -102,7 +122,7 @@ export function ApplyFlow({
     return () => {
       cancelled = true;
     };
-  }, [slug]);
+  }, [slug, linkedinRestore]);
 
   async function saveDetails() {
     setPending(true);
@@ -215,13 +235,19 @@ export function ApplyFlow({
           }}
         >
           <h2 className="text-[24px] font-semibold leading-8">Your details</h2>
-          <a
-            href={`/api/apply/${slug}/linkedin`}
-            className="inline-flex h-12 w-full cursor-pointer items-center justify-center rounded-lg border border-border bg-surface px-5 text-[18px] font-medium leading-7 text-text hover:bg-bg"
-          >
-            Sign in with LinkedIn
-          </a>
-          {!linkedinEnabled ? (
+          {linkedinSignedIn ? (
+            <p className="rounded-lg border border-border bg-bg px-4 py-3 text-[16px] leading-6 text-secondary">
+              Signed in with LinkedIn
+            </p>
+          ) : (
+            <a
+              href={`/api/apply/${slug}/linkedin`}
+              className="inline-flex h-12 w-full cursor-pointer items-center justify-center rounded-lg border border-border bg-surface px-5 text-[18px] font-medium leading-7 text-text hover:bg-bg"
+            >
+              Sign in with LinkedIn
+            </a>
+          )}
+          {!linkedinEnabled && !linkedinSignedIn ? (
             <p className="text-[16px] leading-6 text-secondary">
               LinkedIn sign-in needs app keys on the server. You can still continue with name and email.
             </p>
@@ -248,6 +274,11 @@ export function ApplyFlow({
               placeholder="https://www.linkedin.com/in/you"
               autoComplete="url"
             />
+            {linkedinSignedIn && !linkedinUrl ? (
+              <span className="text-[16px] font-normal leading-6 text-secondary">
+                LinkedIn did not share the profile URL. Add it here, or it can be read from your PDF.
+              </span>
+            ) : null}
           </label>
           <label className="flex cursor-pointer items-start gap-3 text-[18px] leading-7">
             <input

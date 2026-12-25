@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { loadOpenRole } from "@/lib/apply-access";
-import { setApplyCookie } from "@/lib/apply-cookie";
+import { attachApplyCookie, setApplyCookie } from "@/lib/apply-cookie";
 import { clearLinkedinPrefill } from "@/lib/linkedin-oauth";
 import { prisma } from "@/lib/prisma";
 
@@ -72,13 +72,17 @@ export async function POST(request: Request, ctx: { params: Promise<{ slug: stri
     },
   });
 
-  return NextResponse.json({
-    ok: true,
-    candidate: {
-      id: candidate.id,
-      name: candidate.name,
-      email: candidate.email,
-      hasCv: Boolean(candidate.cvFileUrl),
-    },
-  });
+  return attachApplyCookie(
+    NextResponse.json({
+      ok: true,
+      candidate: {
+        id: candidate.id,
+        name: candidate.name,
+        email: candidate.email,
+        hasCv: Boolean(candidate.cvFileUrl),
+      },
+    }),
+    candidate.id,
+    slug,
+  );
 }

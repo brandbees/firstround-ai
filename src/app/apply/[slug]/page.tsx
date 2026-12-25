@@ -1,9 +1,15 @@
 import { notFound } from "next/navigation";
+import { PoweredBy } from "@/components/powered-by";
 import { Wordmark } from "@/components/wordmark";
 import { Panel } from "@/components/ui/panel";
 import { ToastProvider } from "@/components/ui/toast";
-import { candidateInterviewDone, loadApplyCandidate } from "@/lib/apply-access";
-import { linkedinConfigured } from "@/lib/linkedin-oauth";
+import {
+  candidateInterviewDone,
+  candidateReady,
+  loadApplyCandidate,
+  loadCandidateForRole,
+} from "@/lib/apply-access";
+import { decodeLinkedinRestore, linkedinConfigured, readLinkedinPrefill } from "@/lib/linkedin-oauth";
 import { ApplyComplete } from "./apply-complete";
 import { ApplyFlow } from "./apply-flow";
 
@@ -62,17 +68,31 @@ export default async function ApplyPage({
   searchParams,
 }: {
   params: Promise<{ slug: string }>;
-  searchParams: Promise<{ linkedin?: string }>;
+  searchParams: Promise<{ linkedin?: string; rid?: string }>;
 }) {
   const { slug } = await params;
-  const { linkedin } = await searchParams;
+  const { linkedin, rid } = await searchParams;
   const loaded = await loadApplyCandidate(slug);
 
   if (!loaded) {
     notFound();
   }
 
-  const { role, candidate } = loaded;
+  const { role } = loaded;
+  const restored = !loaded.candidate && rid ? decodeLinkedinRestore(rid, slug) : null;
+  const candidate =
+    loaded.candidate ??
+    (restored?.candidateId ? await loadCandidateForRole(role.id, restored.candidateId) : null);
+  const prefill = candidate
+    ? null
+    : restored
+      ? {
+          name: restored.name,
+          email: restored.email,
+          linkedinUrl: restored.linkedinUrl,
+        }
+      : await readLinkedinPrefill(slug);
+  const schedule = candidate?.schedules[0] ?? null;
   const locationLine = `${workModeLabel(role.workMode)} · ${role.location}`;
 
   if (candidateInterviewDone(candidate) && candidate) {
@@ -80,6 +100,7 @@ export default async function ApplyPage({
       <div className="min-h-screen bg-bg text-text">
         <ApplyHeader />
         <ApplyComplete title={role.title} name={candidate.name} locationLine={locationLine} />
+        <PoweredBy />
       </div>
     );
   }
@@ -138,10 +159,36 @@ export default async function ApplyPage({
             </Panel>
 
             <Panel className="p-6 lg:sticky lg:top-8">
-              <ApplyFlow slug={slug} linkedinEnabled={linkedinConfigured()} linkedinNotice={linkedin ?? null} />
+              <ApplyFlow
+                slug={slug}
+                linkedinEnabled={linkedinConfigured()}
+                linkedinNotice={linkedin ?? null}
+                linkedinRestore={rid ?? null}
+                initialCandidate={
+                  candidate
+                    ? {
+                        name: candidate.name,
+                        email: candidate.email,
+                        linkedinUrl: candidate.linkedinUrl,
+                        hasConsent: Boolean(candidate.consentAt),
+                        hasCv: Boolean(candidate.cvFileUrl),
+                        ready: candidateReady(candidate),
+                        completed: candidateInterviewDone(candidate),
+                        schedule: schedule
+                          ? {
+                              scheduledAt: schedule.scheduledAt.toISOString(),
+                              timezone: schedule.timezone,
+                            }
+                          : null,
+                      }
+                    : null
+                }
+                initialPrefill={prefill}
+              />
             </Panel>
           </div>
         </main>
+        <PoweredBy />
       </div>
     </ToastProvider>
   );

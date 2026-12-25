@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button";
 import { addUsage, costUsd, emptyUsage, type UsageTotals } from "@/lib/cost";
 import { englishCaption } from "@/lib/english-caption";
 
-type Line = { role: "candidate" | "interviewer"; text: string };
+type Line = { role: "candidate" | "interviewer"; text: string; at?: number };
 
 function formatTime(total: number) {
   const m = Math.floor(total / 60)
@@ -95,14 +95,23 @@ export function VoiceRoom({
     return () => window.clearInterval(id);
   }, [status, capSeconds]);
 
+  function lineStamp() {
+    if (!startedAtRef.current) return 0;
+    return Math.max(0, (Date.now() - startedAtRef.current) / 1000);
+  }
+
   function pushLine(role: Line["role"], text: string) {
     const clean = englishCaption(text);
     if (!clean) return;
     const last = linesRef.current[linesRef.current.length - 1];
+    const at = lineStamp();
     const next =
       last && last.role === role && (clean.startsWith(last.text) || last.text.startsWith(clean))
-        ? [...linesRef.current.slice(0, -1), { role, text: clean.length >= last.text.length ? clean : last.text }]
-        : [...linesRef.current, { role, text: clean }];
+        ? [
+            ...linesRef.current.slice(0, -1),
+            { role, text: clean.length >= last.text.length ? clean : last.text, at: last.at ?? at },
+          ]
+        : [...linesRef.current, { role, text: clean, at }];
     linesRef.current = next;
     setLines(next);
     draftRef.current = null;

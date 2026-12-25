@@ -62,6 +62,10 @@ export async function PATCH(request: Request, ctx: { params: Promise<{ id: strin
   }
 
   const data = parsed.data;
+  const weightTotal = data.rubricCategories.reduce((sum, item) => sum + item.weight, 0);
+  if (weightTotal > 100) {
+    return NextResponse.json({ error: "Weight total cannot go above 100" }, { status: 400 });
+  }
   const baseMin = Math.min(data.baseMin, data.baseMax);
   const baseMax = Math.max(data.baseMin, data.baseMax);
   const rubric =

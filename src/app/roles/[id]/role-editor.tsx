@@ -73,7 +73,7 @@ export function RoleEditor({
   const [signals, setSignals] = useState(role.experienceSignals.join("\n"));
   const [redFlags, setRedFlags] = useState(role.redFlags.join("\n"));
   const [items, setItems] = useState(
-    role.interviewItems.length > 0 ? role.interviewItems : [{ prompt: "", expectedAnswer: "" }],
+    role.interviewItems.length > 0 ? role.interviewItems.slice(0, 5) : [{ prompt: "", expectedAnswer: "" }],
   );
   const [categories, setCategories] = useState(role.rubricCategories);
   const [perks, setPerks] = useState(role.perks.join("\n"));
@@ -88,7 +88,7 @@ export function RoleEditor({
     setMustHaves(role.mustHaves.join("\n"));
     setSignals(role.experienceSignals.join("\n"));
     setRedFlags(role.redFlags.join("\n"));
-    setItems(role.interviewItems.length > 0 ? role.interviewItems : [{ prompt: "", expectedAnswer: "" }]);
+    setItems(role.interviewItems.length > 0 ? role.interviewItems.slice(0, 5) : [{ prompt: "", expectedAnswer: "" }]);
     setCategories(role.rubricCategories);
     setPerks(role.perks.join("\n"));
   }, [role]);
@@ -99,7 +99,54 @@ export function RoleEditor({
     window.history.replaceState(null, "", value === "jd" ? `/roles/${draft.id}` : `/roles/${draft.id}?tab=${value}`);
   }
 
+  const weightTotal = categories.reduce((sum, item) => sum + (Number.isFinite(item.weight) ? item.weight : 0), 0);
+
+  function addCategory() {
+    if (categories.length >= 8) {
+      toast("Scoring can have up to 8 categories", "error");
+      return;
+    }
+    const remaining = 100 - weightTotal;
+    if (remaining <= 0) {
+      toast("Weight total cannot go above 100", "error");
+      return;
+    }
+    setCategories((prev) => [...prev, { name: "", weight: Math.min(10, remaining), whatGoodLooksLike: "" }]);
+  }
+
+  function setCategoryWeight(index: number, raw: number) {
+    const next = Number.isFinite(raw) ? Math.max(0, Math.round(raw)) : 0;
+    setCategories((prev) => {
+      const others = prev.reduce(
+        (sum, row, slot) => (slot === index ? sum : sum + (Number.isFinite(row.weight) ? row.weight : 0)),
+        0,
+      );
+      const capped = Math.min(next, Math.max(0, 100 - others));
+      return prev.map((row, slot) => (slot === index ? { ...row, weight: capped } : row));
+    });
+  }
+
+  function removeCategory(index: number) {
+    if (categories.length <= 1) return;
+    setCategories((prev) => prev.filter((_, slot) => slot !== index));
+  }
+
   async function save() {
+    const namedCategories = categories
+      .map((item) => ({
+        name: item.name.trim(),
+        weight: Number.isFinite(item.weight) ? item.weight : 0,
+        whatGoodLooksLike: item.whatGoodLooksLike.trim(),
+      }))
+      .filter((item) => item.name || item.whatGoodLooksLike);
+    if (namedCategories.some((item) => !item.name)) {
+      toast("Name each scoring category", "error");
+      return false;
+    }
+    if (namedCategories.reduce((sum, item) => sum + item.weight, 0) > 100) {
+      toast("Weight total cannot go above 100", "error");
+      return false;
+    }
     setPending("save");
     const res = await fetch(`/api/roles/${draft.id}`, {
       method: "PATCH",
@@ -115,6 +162,7 @@ export function RoleEditor({
         experienceSignals: lines(signals),
         redFlags: lines(redFlags),
         interviewQuestions: items
+          .slice(0, 5)
           .map((item) => ({
             prompt: item.prompt.trim(),
             expectedAnswer: item.expectedAnswer.trim(),
@@ -122,7 +170,7 @@ export function RoleEditor({
           .filter((item) => item.prompt),
         rolePlay: draft.rolePlay,
         payAvailabilityCheck: draft.payAvailabilityCheck,
-        rubricCategories: categories.filter((item) => item.name.trim()),
+        rubricCategories: namedCategories,
         currency: draft.currency,
         baseMin: Number(draft.baseMin),
         baseMax: Number(draft.baseMax),
@@ -184,6 +232,9 @@ export function RoleEditor({
         </div>
         <div className="flex flex-wrap items-center gap-3">
           {draft.status === "open" ? <CopyLink url={applyUrl} /> : null}
+          <Button href={`/roles/${draft.id}/shortlist`} variant="secondary">
+            Shortlist
+          </Button>
           <Button href={`/roles/${draft.id}/scorecards`} variant="secondary">
             Scorecards
           </Button>
@@ -334,57 +385,86 @@ export function RoleEditor({
 
       {tab === "questions" ? (
         draft.hasPack ? (
-          <Panel className="mt-8 p-6">
-            <h2 className="text-[24px] font-semibold leading-8">Interview questions</h2>
-            <div className="mt-6 grid gap-6">
-              {items.map((item, index) => (
-                <div key={`q-${index}`} className="grid gap-3 border-t border-border pt-5 first:border-t-0 first:pt-0">
-                  <label className="flex flex-col gap-2 text-[18px] font-medium leading-7">
-                    Question {index + 1}
-                    <Textarea
-                      value={item.prompt}
-                      onChange={(event) =>
-                        setItems((prev) =>
-                          prev.map((row, slot) =>
-                            slot === index ? { ...row, prompt: event.target.value } : row,
-                          ),
-                        )
-                      }
-                    />
-                  </label>
-                  <label className="flex flex-col gap-2 text-[18px] font-medium leading-7">
-                    Expected answer
-                    <Textarea
-                      value={item.expectedAnswer}
-                      onChange={(event) =>
-                        setItems((prev) =>
-                          prev.map((row, slot) =>
-                            slot === index ? { ...row, expectedAnswer: event.target.value } : row,
-                          ),
-                        )
-                      }
-                    />
-                  </label>
+          <div className="mt-8 flex flex-col gap-6">
+            <Panel className="p-6">
+              <div className="flex flex-wrap items-end justify-between gap-3">
+                <div>
+                  <h2 className="text-[24px] font-semibold leading-8">Interview questions</h2>
+                  <p className="mt-1 text-[16px] leading-6 text-secondary">
+                    Five questions, asked in this order.
+                  </p>
                 </div>
-              ))}
-              <label className="flex flex-col gap-2 text-[18px] font-medium leading-7">
-                Live scenario
-                <Textarea
-                  value={draft.rolePlay}
-                  onChange={(event) => setDraft({ ...draft, rolePlay: event.target.value })}
-                />
-              </label>
-              <label className="flex flex-col gap-2 text-[18px] font-medium leading-7">
-                Pay and availability
-                <Textarea
-                  value={draft.payAvailabilityCheck}
-                  onChange={(event) =>
-                    setDraft({ ...draft, payAvailabilityCheck: event.target.value })
-                  }
-                />
-              </label>
-            </div>
-          </Panel>
+                <p className="text-[16px] leading-6 text-secondary">{Math.min(items.length, 5)} of 5</p>
+              </div>
+              <ol className="mt-6 divide-y divide-border">
+                {items.slice(0, 5).map((item, index) => (
+                  <li key={`q-${index}`} className="grid gap-4 py-5 first:pt-0 last:pb-0 md:grid-cols-[40px_minmax(0,1fr)]">
+                    <span className="flex h-10 w-10 items-center justify-center rounded-md border border-border bg-bg text-[16px] font-medium leading-6 tabular-nums">
+                      {index + 1}
+                    </span>
+                    <div className="grid gap-3">
+                      <label className="flex flex-col gap-2 text-[16px] font-medium leading-6">
+                        Question
+                        <Textarea
+                          className="min-h-20"
+                          value={item.prompt}
+                          onChange={(event) =>
+                            setItems((prev) =>
+                              prev.map((row, slot) =>
+                                slot === index ? { ...row, prompt: event.target.value } : row,
+                              ),
+                            )
+                          }
+                        />
+                      </label>
+                      <label className="flex flex-col gap-2 text-[16px] font-medium leading-6 text-secondary">
+                        Expected answer
+                        <Textarea
+                          className="min-h-20 text-text"
+                          value={item.expectedAnswer}
+                          onChange={(event) =>
+                            setItems((prev) =>
+                              prev.map((row, slot) =>
+                                slot === index ? { ...row, expectedAnswer: event.target.value } : row,
+                              ),
+                            )
+                          }
+                        />
+                      </label>
+                    </div>
+                  </li>
+                ))}
+              </ol>
+            </Panel>
+            <Panel className="p-6">
+              <h2 className="text-[24px] font-semibold leading-8">After the questions</h2>
+              <p className="mt-1 text-[16px] leading-6 text-secondary">
+                These sit outside the five questions.
+              </p>
+              <div className="mt-6 grid gap-5">
+                <label className="flex flex-col gap-2 text-[16px] font-medium leading-6">
+                  Live scenario
+                  <span className="font-normal text-secondary">About two minutes, after the questions.</span>
+                  <Textarea
+                    className="min-h-24"
+                    value={draft.rolePlay}
+                    onChange={(event) => setDraft({ ...draft, rolePlay: event.target.value })}
+                  />
+                </label>
+                <label className="flex flex-col gap-2 text-[16px] font-medium leading-6">
+                  Pay and availability
+                  <span className="font-normal text-secondary">Asked at the end of the call.</span>
+                  <Textarea
+                    className="min-h-20"
+                    value={draft.payAvailabilityCheck}
+                    onChange={(event) =>
+                      setDraft({ ...draft, payAvailabilityCheck: event.target.value })
+                    }
+                  />
+                </label>
+              </div>
+            </Panel>
+          </div>
         ) : (
           <Panel className="mt-8 p-6">
             <h2 className="text-[24px] font-semibold leading-8">Interview questions</h2>
@@ -397,66 +477,90 @@ export function RoleEditor({
 
       {tab === "scoring" ? (
         draft.hasPack ? (
-          <Panel className="mt-8 p-6">
-            <h2 className="text-[24px] font-semibold leading-8">Scoring</h2>
-            <p className="mt-2 text-[18px] leading-7">This role only. A person approves it.</p>
-            <div className="mt-6 grid gap-5">
-              {categories.map((item, index) => (
-                <div key={`c-${index}`} className="grid gap-3 border-t border-border pt-5 first:border-t-0 first:pt-0">
-                  <div className="grid gap-4 md:grid-cols-[minmax(0,1fr)_120px]">
-                    <label className="flex flex-col gap-2 text-[18px] font-medium leading-7">
-                      Category
-                      <Input
-                        value={item.name}
+          <div className="mt-8 flex flex-col gap-6">
+            <Panel className="p-6">
+              <div className="flex flex-wrap items-start justify-between gap-4">
+                <div>
+                  <h2 className="text-[24px] font-semibold leading-8">Scoring</h2>
+                  <p className="mt-1 text-[16px] leading-6 text-secondary">
+                    Add a category if this role needs one more check.
+                  </p>
+                </div>
+                <Button
+                  variant="secondary"
+                  className="h-10 px-4 text-[16px]"
+                  disabled={categories.length >= 8 || weightTotal >= 100}
+                  onClick={addCategory}
+                >
+                  Add criteria
+                </Button>
+              </div>
+              <p className="mt-4 text-[16px] leading-6 text-secondary">
+                Weight total {weightTotal} of 100
+              </p>
+              <div className="mt-5 grid gap-4">
+                {categories.map((item, index) => (
+                  <div key={`c-${index}`} className="rounded-lg border border-border p-4">
+                    <div className="grid gap-3 md:grid-cols-[minmax(0,1fr)_104px_auto] md:items-end">
+                      <label className="flex flex-col gap-2 text-[16px] font-medium leading-6">
+                        Category
+                        <Input
+                          value={item.name}
+                          onChange={(event) =>
+                            setCategories((prev) =>
+                              prev.map((row, slot) =>
+                                slot === index ? { ...row, name: event.target.value } : row,
+                              ),
+                            )
+                          }
+                        />
+                      </label>
+                      <label className="flex flex-col gap-2 text-[16px] font-medium leading-6">
+                        Weight
+                        <Input
+                          type="number"
+                          min={0}
+                          max={Math.max(0, 100 - (weightTotal - item.weight))}
+                          value={item.weight}
+                          onChange={(event) => setCategoryWeight(index, Number(event.target.value))}
+                        />
+                      </label>
+                      <button
+                        type="button"
+                        disabled={categories.length <= 1}
+                        onClick={() => removeCategory(index)}
+                        className="h-12 cursor-pointer rounded-lg border border-border px-4 text-[16px] leading-6 hover:bg-bg disabled:cursor-not-allowed disabled:opacity-50"
+                      >
+                        Remove
+                      </button>
+                    </div>
+                    <label className="mt-3 flex flex-col gap-2 text-[16px] font-medium leading-6 text-secondary">
+                      What good looks like
+                      <Textarea
+                        className="min-h-20 text-text"
+                        value={item.whatGoodLooksLike}
                         onChange={(event) =>
                           setCategories((prev) =>
                             prev.map((row, slot) =>
-                              slot === index ? { ...row, name: event.target.value } : row,
-                            ),
-                          )
-                        }
-                      />
-                    </label>
-                    <label className="flex flex-col gap-2 text-[18px] font-medium leading-7">
-                      Weight
-                      <Input
-                        type="number"
-                        min={0}
-                        max={100}
-                        value={item.weight}
-                        onChange={(event) =>
-                          setCategories((prev) =>
-                            prev.map((row, slot) =>
-                              slot === index ? { ...row, weight: Number(event.target.value) } : row,
+                              slot === index
+                                ? { ...row, whatGoodLooksLike: event.target.value }
+                                : row,
                             ),
                           )
                         }
                       />
                     </label>
                   </div>
-                  <label className="flex flex-col gap-2 text-[18px] font-medium leading-7">
-                    What good looks like
-                    <Textarea
-                      value={item.whatGoodLooksLike}
-                      onChange={(event) =>
-                        setCategories((prev) =>
-                          prev.map((row, slot) =>
-                            slot === index
-                              ? { ...row, whatGoodLooksLike: event.target.value }
-                              : row,
-                          ),
-                        )
-                      }
-                    />
-                  </label>
-                </div>
-              ))}
-              <label className="flex flex-col gap-2 text-[18px] font-medium leading-7">
+                ))}
+              </div>
+            </Panel>
+            <Panel className="p-6">
+              <label className="flex flex-col gap-2 text-[16px] font-medium leading-6">
                 Experience signals
-                <Textarea value={signals} onChange={(event) => setSignals(event.target.value)} />
+                <Textarea className="min-h-24" value={signals} onChange={(event) => setSignals(event.target.value)} />
               </label>
-            </div>
-          </Panel>
+            </Panel>
+          </div>
         ) : (
           <Panel className="mt-8 p-6">
             <h2 className="text-[24px] font-semibold leading-8">Scoring</h2>

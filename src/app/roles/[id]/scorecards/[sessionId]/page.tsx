@@ -78,7 +78,9 @@ export default async function ScorecardPage({
 }) {
   const session = await auth();
   const { id, sessionId } = await params;
-  const tab = firstParam((await searchParams).tab);
+  const raw = await searchParams;
+  const tab = firstParam(raw.tab);
+  const jump = firstParam(raw.jump);
   const role = await prisma.role.findUnique({ where: { id } });
   if (!role || !session?.user?.id || role.ownerId !== session.user.id) notFound();
 
@@ -139,6 +141,7 @@ export default async function ScorecardPage({
 
             <ScorecardPanels
               initialTab={tab}
+              jump={jump}
               categories={categories}
               quotes={highlights.quotes}
               lines={lines}

@@ -31,6 +31,21 @@ export async function loadApplyCandidate(slug: string) {
   return { role, candidate };
 }
 
+export async function loadCandidateForRole(roleId: string, candidateId: string) {
+  if (!candidateId) return null;
+  return prisma.candidate.findFirst({
+    where: { id: candidateId, roleId },
+    include: {
+      schedules: { orderBy: { scheduledAt: "desc" }, take: 1 },
+      sessions: {
+        where: { status: { in: ["completed", "expired"] } },
+        orderBy: { endedAt: "desc" },
+        take: 1,
+      },
+    },
+  });
+}
+
 export function candidateReady(candidate: {
   consentAt: Date | null;
   cvFileUrl: string | null;

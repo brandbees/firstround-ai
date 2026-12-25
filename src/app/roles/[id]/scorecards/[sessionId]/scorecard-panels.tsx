@@ -1,7 +1,7 @@
 "use client";
 
 import { Check, Copy } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Tabs } from "@/components/ui/tabs";
 import { Panel } from "@/components/ui/panel";
 import { useToast } from "@/components/ui/toast";
@@ -37,28 +37,48 @@ function copyText(text: string) {
   return Promise.resolve();
 }
 
+function jumpMatch(line: string, jump: string) {
+  const needle = jump.trim().toLowerCase();
+  if (!needle) return false;
+  const hay = line.toLowerCase();
+  return hay.includes(needle) || needle.includes(hay);
+}
+
 export function ScorecardPanels({
   initialTab,
+  jump,
   categories,
   quotes,
   lines,
 }: {
   initialTab: string;
+  jump: string;
   categories: ScoreCategory[];
   quotes: ScoreQuote[];
   lines: { role: string; text: string }[];
 }) {
   const { toast } = useToast();
-  const [tab, setTab] = useState(asScoreTab(initialTab));
+  const [tab, setTab] = useState(jump ? "transcript" : asScoreTab(initialTab));
   const [copied, setCopied] = useState(false);
+  const [activeJump, setActiveJump] = useState(jump);
   const transcriptText = lines.map((line) => `${line.role}: ${line.text}`).join("\n\n");
+  const jumpIndex = activeJump ? lines.findIndex((line) => jumpMatch(line.text, activeJump)) : -1;
 
-  function selectTab(next: string) {
+  useEffect(() => {
+    if (tab !== "transcript" || jumpIndex < 0) return;
+    const node = document.getElementById(`transcript-line-${jumpIndex}`);
+    node?.scrollIntoView({ block: "center" });
+  }, [tab, jumpIndex]);
+
+  function selectTab(next: string, nextJump = "") {
     const value = asScoreTab(next);
     setTab(value);
+    setActiveJump(nextJump);
     const params = new URLSearchParams(window.location.search);
     if (value === "rubric") params.delete("tab");
     else params.set("tab", value);
+    if (nextJump) params.set("jump", nextJump);
+    else params.delete("jump");
     const query = params.toString();
     window.history.replaceState(null, "", query ? `${window.location.pathname}?${query}` : window.location.pathname);
   }
@@ -112,7 +132,13 @@ export function ScorecardPanels({
             <ul className="mt-6 flex flex-col gap-5">
               {quotes.map((row) => (
                 <li key={row.quote}>
-                  <p className="text-[18px] leading-7">“{row.quote}”</p>
+                  <button
+                    type="button"
+                    onClick={() => selectTab("transcript", row.quote)}
+                    className="cursor-pointer text-left text-[18px] leading-7 hover:text-accent"
+                  >
+                    “{row.quote}”
+                  </button>
                   {row.why ? <p className="mt-1 text-[16px] leading-6 text-secondary">{row.why}</p> : null}
                 </li>
               ))}
@@ -141,7 +167,11 @@ export function ScorecardPanels({
           ) : (
             <ol className="mt-6 flex flex-col gap-4">
               {lines.map((line, index) => (
-                <li key={`${line.role}-${index}`}>
+                <li
+                  key={`${line.role}-${index}`}
+                  id={`transcript-line-${index}`}
+                  className={index === jumpIndex ? "rounded-lg bg-bg px-3 py-2" : undefined}
+                >
                   <p className="text-[14px] font-medium leading-5 text-secondary">{line.role}</p>
                   <p className="mt-1 text-[18px] leading-7">{line.text}</p>
                 </li>

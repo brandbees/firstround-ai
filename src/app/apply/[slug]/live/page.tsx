@@ -1,4 +1,5 @@
 import { notFound, redirect } from "next/navigation";
+import { PoweredBy } from "@/components/powered-by";
 import { Wordmark } from "@/components/wordmark";
 import { candidateInterviewDone, candidateReady, loadApplyCandidate } from "@/lib/apply-access";
 import { interviewCapSeconds } from "@/lib/cap";
@@ -47,6 +48,7 @@ export default async function ApplyLivePage({ params }: { params: Promise<{ slug
           />
         </main>
       )}
+      <PoweredBy />
     </div>
   );
 }

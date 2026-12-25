@@ -1,8 +1,19 @@
 import { createHmac, timingSafeEqual } from "crypto";
 import { cookies } from "next/headers";
+import type { NextResponse } from "next/server";
 
 export const APPLY_COOKIE = "fr_apply";
 const MAX_AGE = 60 * 60 * 24 * 7;
+
+export function applyCookieOptions() {
+  return {
+    httpOnly: true,
+    sameSite: "lax" as const,
+    secure: process.env.NODE_ENV === "production",
+    path: "/",
+    maxAge: MAX_AGE,
+  };
+}
 
 function secret() {
   const value = process.env.AUTH_SECRET?.trim();
@@ -43,13 +54,12 @@ export function decodeApplyCookie(value: string | undefined, slug?: string) {
 
 export async function setApplyCookie(candidateId: string, slug: string) {
   const store = await cookies();
-  store.set(APPLY_COOKIE, encodeApplyCookie(candidateId, slug), {
-    httpOnly: true,
-    sameSite: "lax",
-    secure: process.env.NODE_ENV === "production",
-    path: "/",
-    maxAge: MAX_AGE,
-  });
+  store.set(APPLY_COOKIE, encodeApplyCookie(candidateId, slug), applyCookieOptions());
+}
+
+export function attachApplyCookie(response: NextResponse, candidateId: string, slug: string) {
+  response.cookies.set(APPLY_COOKIE, encodeApplyCookie(candidateId, slug), applyCookieOptions());
+  return response;
 }
 
 export async function readApplySession(slug?: string) {
