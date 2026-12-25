@@ -5,7 +5,7 @@ import { interviewCapSeconds } from "@/lib/cap";
 import { costUsd, emptyUsage, type UsageTotals } from "@/lib/cost";
 import { englishTranscript } from "@/lib/english-caption";
 import { hangupOpenAiCall } from "@/lib/realtime-hangup";
-import { scoreInterview } from "@/lib/score";
+import { candidateSpoke, scoreInterview } from "@/lib/score";
 
 const MODEL = "gpt-realtime-2.1-mini";
 
@@ -39,7 +39,8 @@ export async function POST(request: Request) {
 
   await hangupOpenAiCall(interview.openaiCallId);
 
-  const alreadyDone = interview.status === "completed" || interview.status === "expired";
+  const alreadyDone =
+    interview.status === "completed" || interview.status === "expired" || interview.status === "aborted";
   const endedAt = interview.endedAt ?? new Date();
   const capSeconds = interviewCapSeconds();
   const durationSec = Math.max(
@@ -47,17 +48,20 @@ export async function POST(request: Request) {
     Math.round((endedAt.getTime() - startedAt.getTime()) / 1000),
   );
   const overCap = durationSec > capSeconds + 5;
-  const status = alreadyDone
-    ? interview.status
-    : overCap || body.endedReason === "cap"
-      ? "expired"
-      : "completed";
   const usage = body.usage ?? emptyUsage();
   const usd = costUsd(MODEL, usage);
   const storedDuration = Math.min(durationSec, capSeconds);
   const transcript = englishTranscript(
     Array.isArray(body.transcript) ? (body.transcript as { role?: string; text?: string }[]) : [],
   );
+  const spoke = candidateSpoke(transcript);
+  const status = alreadyDone
+    ? interview.status
+    : body.endedReason === "error" || !spoke
+      ? "aborted"
+      : overCap || body.endedReason === "cap"
+        ? "expired"
+        : "completed";
 
   if (!alreadyDone) {
     await prisma.interviewSession.update({
@@ -106,7 +110,7 @@ export async function POST(request: Request) {
     await prisma.interviewEvent.create({
       data: {
         sessionId: interview.id,
-        type: overCap ? "cap" : "complete",
+        type: status === "aborted" ? "abort" : overCap ? "cap" : "complete",
         payloadJson: { durationSec, costUsd: usd, endedReason: body.endedReason ?? "user" },
       },
     });
@@ -132,15 +136,17 @@ export async function POST(request: Request) {
   }
 
   let score: { totalScore: number; apiCostUsd: number; scoringCostUsd: number } | null = null;
-  try {
-    const scored = await scoreInterview(interview.id);
-    score = {
-      totalScore: scored.totalScore,
-      apiCostUsd: scored.apiCostUsd,
-      scoringCostUsd: scored.scoringCostUsd,
-    };
-  } catch {
-    score = null;
+  if (status === "completed" || status === "expired") {
+    try {
+      const scored = await scoreInterview(interview.id);
+      score = {
+        totalScore: scored.totalScore,
+        apiCostUsd: scored.apiCostUsd,
+        scoringCostUsd: scored.scoringCostUsd,
+      };
+    } catch {
+      score = null;
+    }
   }
 
   const saved = await prisma.interviewScore.findUnique({

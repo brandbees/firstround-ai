@@ -2,6 +2,7 @@ import { createHash } from "crypto";
 import { NextResponse } from "next/server";
 import { auth } from "@/auth";
 import { interviewCapSeconds } from "@/lib/cap";
+import { interviewIceServers } from "@/lib/ice-servers";
 import { candidateReady } from "@/lib/apply-access";
 import { readApplySession } from "@/lib/apply-cookie";
 import { armInterviewCap } from "@/lib/interview-cap";
@@ -28,6 +29,15 @@ function sessionConfig(instructions: string) {
       output: { voice: "marin" },
     },
   };
+}
+
+export async function GET() {
+  const apply = await readApplySession();
+  const manager = await auth();
+  if (!apply && !manager?.user?.id) {
+    return NextResponse.json({ error: "Start from the candidate link" }, { status: 401 });
+  }
+  return NextResponse.json({ iceServers: interviewIceServers() });
 }
 
 export async function POST(request: Request) {

@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { addUsage, costUsd, emptyUsage, type UsageTotals } from "@/lib/cost";
 import { englishCaption } from "@/lib/english-caption";
+import { withWebmDuration } from "@/lib/webm-duration";
 
 type Line = { role: "candidate" | "interviewer"; text: string; at?: number };
 
@@ -62,6 +63,10 @@ export function VoiceRoom({
   const mixDestRef = useRef<MediaStreamAudioDestinationNode | null>(null);
   const connectStartedRef = useRef<number | null>(null);
   const connectMsRef = useRef<number | null>(null);
+  const recordedAtRef = useRef<number | null>(null);
+  const connectedRef = useRef(false);
+  const connectTimerRef = useRef<number | null>(null);
+  const dropTimerRef = useRef<number | null>(null);
 
   const remaining = Math.max(capSeconds - elapsed, 0);
   const liveCost = useMemo(() => costUsd("gpt-realtime-2.1-mini", usageRef.current), [lines, elapsed]);
@@ -149,6 +154,7 @@ export function VoiceRoom({
     };
     recorder.start(1000);
     recorderRef.current = recorder;
+    recordedAtRef.current = Date.now();
   }
 
   function stopRecorder() {
@@ -164,19 +170,36 @@ export function VoiceRoom({
     return new Promise<Blob | null>((resolve) => {
       recorder.onstop = () => {
         const type = recorder.mimeType || "audio/webm";
-        const blob = chunksRef.current.length ? new Blob(chunksRef.current, { type }) : null;
+        const raw = chunksRef.current.length ? new Blob(chunksRef.current, { type }) : null;
+        const durationMs = recordedAtRef.current ? Date.now() - recordedAtRef.current : 0;
         mixRef.current?.close().catch(() => undefined);
         mixRef.current = null;
         mixDestRef.current = null;
         recorderRef.current = null;
         chunksRef.current = [];
-        resolve(blob);
+        recordedAtRef.current = null;
+        if (!raw) {
+          resolve(null);
+          return;
+        }
+        void withWebmDuration(raw, durationMs)
+          .then(resolve)
+          .catch(() => resolve(raw));
       };
+      if (recorder.state === "recording") recorder.requestData();
       recorder.stop();
     });
   }
 
+  function clearConnectTimers() {
+    if (connectTimerRef.current) window.clearTimeout(connectTimerRef.current);
+    if (dropTimerRef.current) window.clearTimeout(dropTimerRef.current);
+    connectTimerRef.current = null;
+    dropTimerRef.current = null;
+  }
+
   function stopMedia() {
+    clearConnectTimers();
     dcRef.current?.close();
     pcRef.current?.close();
     micRef.current?.getTracks().forEach((track) => track.stop());
@@ -184,6 +207,40 @@ export function VoiceRoom({
     dcRef.current = null;
     pcRef.current = null;
     micRef.current = null;
+  }
+
+  function waitForIceGathering(pc: RTCPeerConnection) {
+    if (pc.iceGatheringState === "complete") return Promise.resolve();
+    return new Promise<void>((resolve) => {
+      const timeout = window.setTimeout(() => {
+        pc.removeEventListener("icegatheringstatechange", onState);
+        resolve();
+      }, 3000);
+      function onState() {
+        if (pc.iceGatheringState !== "complete") return;
+        window.clearTimeout(timeout);
+        pc.removeEventListener("icegatheringstatechange", onState);
+        resolve();
+      }
+      pc.addEventListener("icegatheringstatechange", onState);
+      onState();
+    });
+  }
+
+  function markLive() {
+    if (connectedRef.current || endingRef.current || abortRef.current) return;
+    connectedRef.current = true;
+    clearConnectTimers();
+    startedAtRef.current = Date.now();
+    connectMsRef.current = connectStartedRef.current ? Date.now() - connectStartedRef.current : null;
+    setElapsed(0);
+    setStatus("live");
+  }
+
+  function failConnection(message: string) {
+    if (endingRef.current) return;
+    setError(message);
+    void endCall("error");
   }
 
   async function startCall() {
@@ -196,11 +253,22 @@ export function VoiceRoom({
     usageRef.current = emptyUsage();
     endingRef.current = false;
     abortRef.current = false;
+    connectedRef.current = false;
     connectStartedRef.current = Date.now();
     connectMsRef.current = null;
+    sessionIdRef.current = null;
     setStatus("connecting");
 
     try {
+      const iceResponse = await fetch("/api/realtime/session");
+      const iceData = (await iceResponse.json()) as {
+        iceServers?: RTCIceServer[];
+        error?: string;
+      };
+      if (!iceResponse.ok) {
+        throw new Error(iceData.error ?? "Could not start the call");
+      }
+
       const mic = await navigator.mediaDevices.getUserMedia({ audio: true });
       if (abortRef.current) {
         mic.getTracks().forEach((track) => track.stop());
@@ -209,7 +277,7 @@ export function VoiceRoom({
       micRef.current = mic;
       await startRecorder(mic);
 
-      const pc = new RTCPeerConnection();
+      const pc = new RTCPeerConnection({ iceServers: iceData.iceServers ?? [] });
       pcRef.current = pc;
 
       const audio = new Audio();
@@ -223,11 +291,34 @@ export function VoiceRoom({
           ctx.createMediaStreamSource(event.streams[0]).connect(dest);
         }
       };
+      pc.onconnectionstatechange = () => {
+        if (pc.connectionState === "connected") markLive();
+        if (pc.connectionState === "failed") {
+          failConnection("The voice connection failed. Check your network, then start again.");
+        }
+      };
+      pc.oniceconnectionstatechange = () => {
+        if (pc.iceConnectionState === "connected" || pc.iceConnectionState === "completed") {
+          markLive();
+        }
+        if (pc.iceConnectionState === "failed") {
+          failConnection("The voice connection failed. Check your network, then start again.");
+        }
+        if (pc.iceConnectionState === "disconnected") {
+          if (dropTimerRef.current) window.clearTimeout(dropTimerRef.current);
+          dropTimerRef.current = window.setTimeout(() => {
+            if (pc.iceConnectionState === "disconnected" || pc.iceConnectionState === "failed") {
+              failConnection("The voice connection dropped. Check your network, then start again.");
+            }
+          }, 4000);
+        }
+      };
 
       mic.getTracks().forEach((track) => pc.addTrack(track, mic));
 
       const dc = pc.createDataChannel("oai-events");
       dcRef.current = dc;
+      dc.onopen = () => markLive();
       dc.onmessage = (event) => {
         const payload = JSON.parse(event.data) as Record<string, unknown>;
         handleEvent(payload);
@@ -235,11 +326,14 @@ export function VoiceRoom({
 
       const offer = await pc.createOffer();
       await pc.setLocalDescription(offer);
+      await waitForIceGathering(pc);
+      const sdp = pc.localDescription?.sdp;
+      if (!sdp) throw new Error("Missing local SDP offer");
 
       const response = await fetch("/api/realtime/session", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ sdp: offer.sdp, consent: true }),
+        body: JSON.stringify({ sdp, consent: true }),
       });
       const data = (await response.json()) as {
         sessionId?: string;
@@ -252,19 +346,25 @@ export function VoiceRoom({
 
       sessionIdRef.current = data.sessionId;
       await pc.setRemoteDescription({ type: "answer", sdp: data.sdp });
-      startedAtRef.current = Date.now();
-      connectMsRef.current = connectStartedRef.current ? Date.now() - connectStartedRef.current : null;
-      setElapsed(0);
-      setStatus("live");
+      connectTimerRef.current = window.setTimeout(() => {
+        if (!connectedRef.current) {
+          failConnection("The voice connection failed. Check your network, then start again.");
+        }
+      }, 15000);
     } catch (err) {
-      await stopRecorder();
-      stopMedia();
       const message =
         err instanceof DOMException && err.name === "NotAllowedError"
           ? "Microphone access was blocked. Allow the mic, then start again."
           : err instanceof Error
             ? err.message
             : "Could not start the call";
+      if (sessionIdRef.current) {
+        setError(message);
+        await endCall("error");
+        return;
+      }
+      await stopRecorder();
+      stopMedia();
       setError(message);
       setStatus("error");
     }
@@ -316,7 +416,7 @@ export function VoiceRoom({
 
     const sessionId = sessionIdRef.current;
     if (!sessionId) {
-      setStatus("ended");
+      setStatus(reason === "error" ? "error" : "ended");
       return;
     }
 
@@ -348,6 +448,12 @@ export function VoiceRoom({
       durationSec: data.durationSec ?? elapsed,
       costUsd: data.costUsd ?? liveCost,
     });
+    if (reason === "error") {
+      sessionIdRef.current = null;
+      connectedRef.current = false;
+      setStatus("error");
+      return;
+    }
     setStatus("ended");
   }
 
@@ -366,7 +472,7 @@ export function VoiceRoom({
     status === "live"
       ? "Speak normally. The call ends when time runs out, or when you press End call."
       : status === "connecting"
-        ? "Allow the microphone if the browser asks."
+        ? "Allow the microphone if the browser asks. Waiting for the voice connection."
         : status === "ended"
           ? allowRetry
             ? result

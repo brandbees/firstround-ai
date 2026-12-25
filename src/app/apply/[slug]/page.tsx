@@ -10,6 +10,7 @@ import {
   loadCandidateForRole,
 } from "@/lib/apply-access";
 import { decodeLinkedinRestore, linkedinConfigured, readLinkedinPrefill } from "@/lib/linkedin-oauth";
+import { interviewCapLabel } from "@/lib/cap";
 import { ApplyComplete } from "./apply-complete";
 import { ApplyFlow } from "./apply-flow";
 
@@ -34,23 +35,25 @@ const notes = [
   },
 ];
 
-const callSteps = [
-  {
-    n: "1",
-    title: "Consent and PDF",
-    body: "Share your name, agree to recording, then upload a PDF.",
-  },
-  {
-    n: "2",
-    title: "Start now or book",
-    body: "Open the live room immediately, or pick a later time.",
-  },
-  {
-    n: "3",
-    title: "Seven minutes, then stop",
-    body: "The call ends when time is up. You do not need to hang up.",
-  },
-];
+function callSteps(capLabel: string) {
+  return [
+    {
+      n: "1",
+      title: "Consent and PDF",
+      body: "Share your name, agree to recording, then upload a PDF.",
+    },
+    {
+      n: "2",
+      title: "Start now or book",
+      body: "Open the live room immediately, or pick a later time.",
+    },
+    {
+      n: "3",
+      title: `${capLabel}, then stop`,
+      body: "The call ends when time is up. You do not need to hang up.",
+    },
+  ];
+}
 
 function ApplyHeader() {
   return (
@@ -94,6 +97,7 @@ export default async function ApplyPage({
       : await readLinkedinPrefill(slug);
   const schedule = candidate?.schedules[0] ?? null;
   const locationLine = `${workModeLabel(role.workMode)} · ${role.location}`;
+  const capLabel = interviewCapLabel();
 
   if (candidateInterviewDone(candidate) && candidate) {
     return (
@@ -119,7 +123,7 @@ export default async function ApplyPage({
             <span className="hidden text-border sm:inline" aria-hidden>
               |
             </span>
-            <span className="whitespace-nowrap">Voice screen · 7 minutes</span>
+            <span className="whitespace-nowrap">Voice screen · {capLabel}</span>
           </p>
 
           <div className="mt-8 grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_400px]">
@@ -141,7 +145,7 @@ export default async function ApplyPage({
                 ))}
               </ul>
               <ol className="mt-6 flex flex-col border-t border-border">
-                {callSteps.map((step) => (
+                {callSteps(capLabel).map((step) => (
                   <li
                     key={step.n}
                     className="grid grid-cols-[28px_minmax(0,1fr)] gap-3 border-b border-border py-4 last:border-b-0 last:pb-0"

@@ -76,6 +76,10 @@ function transcriptText(lines: TranscriptLine[]) {
     .join("\n");
 }
 
+export function candidateSpoke(transcript: unknown) {
+  return Boolean(candidateText(asLines(transcript)));
+}
+
 function candidateText(lines: TranscriptLine[]) {
   return lines
     .filter((line) => line.role === "candidate")
@@ -149,6 +153,35 @@ export async function scoreInterview(sessionId: string) {
   const spoken = candidateText(lines);
   const rubric = rubricCategoriesFrom(session.role.idealProfile?.rubricJson);
   const script = interviewScriptFrom(session.role.idealProfile?.interviewScriptJson);
+
+  if (!spoken) {
+    const highlights: ScoreHighlights = {
+      summary: "No candidate speech was saved for this call.",
+      quotes: [],
+      callCostUsd,
+      scoringCostUsd: 0,
+      scoringUsage: { inputTokens: 0, outputTokens: 0, cachedTokens: 0 },
+    };
+    await prisma.interviewScore.upsert({
+      where: { sessionId },
+      update: {
+        totalScore: 0,
+        categoryScoresJson: [],
+        redFlagsJson: ["No candidate speech"],
+        highlightsJson: highlights,
+        apiCostUsd: callCostUsd,
+      },
+      create: {
+        sessionId,
+        totalScore: 0,
+        categoryScoresJson: [],
+        redFlagsJson: ["No candidate speech"],
+        highlightsJson: highlights,
+        apiCostUsd: callCostUsd,
+      },
+    });
+    return { totalScore: 0, apiCostUsd: callCostUsd, scoringCostUsd: 0, callCostUsd };
+  }
 
   try {
     const result = await completeJsonWithUsage<ModelScore>({

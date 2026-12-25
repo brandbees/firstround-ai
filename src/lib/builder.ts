@@ -265,6 +265,53 @@ function clip(value: unknown, max: number) {
   return typeof value === "string" ? value.trim().slice(0, max) : value;
 }
 
+function clipWords(value: unknown, max: number) {
+  if (typeof value !== "string") return value;
+  const text = value.trim();
+  if (text.length <= max) return text;
+  const sliced = text.slice(0, max);
+  const cut = sliced.lastIndexOf(" ");
+  const next = (cut >= Math.floor(max * 0.5) ? sliced.slice(0, cut) : sliced).trim();
+  return next.replace(/[.,;:]+$/, "");
+}
+
+export function inferPayCurrency(location: string, market: string, fallback = "PKR") {
+  const text = `${location} ${market}`.toLowerCase();
+  if (/\b(usd|united states|u\.s\.a?|usa|austin|texas)\b/.test(text) || /(^|[^a-z])us([^a-z]|$)/.test(text)) {
+    return "USD";
+  }
+  if (/\b(gbp|united kingdom|england|london)\b/.test(text) || /(^|[^a-z])uk([^a-z]|$)/.test(text)) {
+    return "GBP";
+  }
+  if (/\b(eur|eurozone|european union)\b/.test(text) || /(^|[^a-z])eu([^a-z]|$)/.test(text)) {
+    return "EUR";
+  }
+  if (/\b(aed|uae|dubai)\b/.test(text)) return "AED";
+  return fallback;
+}
+
+function spokenPayCheck(input: {
+  workMode: string;
+  location: string;
+  currency: string;
+  baseMin: number;
+  baseMax: number;
+}) {
+  const place =
+    input.workMode === "onsite"
+      ? `onsite in ${input.location}`
+      : input.workMode === "hybrid"
+        ? `hybrid in ${input.location}`
+        : `remote with ${input.location}`;
+  const range = `${input.currency} ${input.baseMin.toLocaleString("en-US")} to ${input.baseMax.toLocaleString("en-US")}`;
+  return String(
+    clip(
+      `Confirm they can work ${place}. Ask expected monthly base against the AI estimate of ${range}, plus notice period and hours.`,
+      280,
+    ),
+  );
+}
+
 function clipList(value: unknown, max: number) {
   return Array.isArray(value) ? value.map((item) => clip(item, max)) : value;
 }
@@ -413,6 +460,7 @@ const listText = (minItems: number, maxItems: number, maxLen: number) => ({
 const jdBenchmarkSchema = z.object({
   market: z.string().min(2).max(120),
   workMode: z.enum(["remote", "hybrid", "onsite"]),
+  currency: z.string().min(3).max(8),
   baseMin: z.number().int().min(0),
   baseMax: z.number().int().min(0),
   commissionNotes: z.string().min(8).max(280),
@@ -444,7 +492,7 @@ export const jdRequestSchema = z.object({
 export const jdSchema = z.object({
   title: z.string().min(3).max(80),
   workMode: z.enum(["remote", "hybrid", "onsite"]),
-  location: z.string().min(2).max(80),
+  location: z.string().min(2).max(120),
   duties: z.array(z.string().min(8).max(240)).min(3).max(8),
   stack: z.array(z.string().min(1).max(80)).max(8),
   experience: z.string().min(8).max(240),
@@ -481,7 +529,7 @@ function clipJd(raw: unknown) {
   return {
     ...jd,
     title: clip(jd.title, 80),
-    location: clip(jd.location, 80),
+    location: clipWords(jd.location, 120),
     duties: clipList(jd.duties, 240),
     stack: clipList(jd.stack, 80),
     experience: clip(jd.experience, 240),
@@ -492,6 +540,10 @@ function clipJd(raw: unknown) {
       ? {
           ...benchmark,
           market: clip(benchmark.market, 120),
+          currency:
+            typeof benchmark.currency === "string" && benchmark.currency.trim()
+              ? clip(benchmark.currency, 8)
+              : "PKR",
           commissionNotes: clip(benchmark.commissionNotes, 280),
           perks: clipList(benchmark.perks, 160),
           sources: clipList(benchmark.sources, 200),
@@ -509,7 +561,7 @@ export async function buildRoleJd(input: z.infer<typeof jdRequestSchema>): Promi
       properties: {
         title: { type: "string", minLength: 3, maxLength: 80 },
         workMode: { type: "string", enum: ["remote", "hybrid", "onsite"] },
-        location: { type: "string", minLength: 2, maxLength: 80 },
+        location: { type: "string", minLength: 2, maxLength: 120 },
         duties: listText(3, 8, 240),
         stack: {
           type: "array",
@@ -527,6 +579,7 @@ export async function buildRoleJd(input: z.infer<typeof jdRequestSchema>): Promi
           properties: {
             market: { type: "string", minLength: 2, maxLength: 120 },
             workMode: { type: "string", enum: ["remote", "hybrid", "onsite"] },
+            currency: { type: "string", minLength: 3, maxLength: 8 },
             baseMin: { type: "integer", minimum: 20000, maximum: 2000000 },
             baseMax: { type: "integer", minimum: 20000, maximum: 3000000 },
             commissionNotes: { type: "string", minLength: 8, maxLength: 280 },
@@ -536,6 +589,7 @@ export async function buildRoleJd(input: z.infer<typeof jdRequestSchema>): Promi
           required: [
             "market",
             "workMode",
+            "currency",
             "baseMin",
             "baseMax",
             "commissionNotes",
@@ -562,6 +616,8 @@ export async function buildRoleJd(input: z.infer<typeof jdRequestSchema>): Promi
       "Include duties, stack or tools, experience, must-haves, and dealbreakers.",
       "If the manager already listed must-haves or dealbreakers, keep those points.",
       "Pay is always an estimate, never a verified market rate. sources should say AI estimate.",
+      "Name the pay currency for this market: USD for the United States, PKR for Pakistan, and the local currency otherwise.",
+      "Location must be a complete phrase, not cut off mid-sentence.",
       "Do not invent company names or confidential salary data.",
       "Do not mention LinkedIn automation, scraping, or unofficial tools.",
     ].join(" "),
@@ -574,6 +630,7 @@ export async function buildRoleJd(input: z.infer<typeof jdRequestSchema>): Promi
     jd.benchmark.baseMin = jd.benchmark.baseMax;
     jd.benchmark.baseMax = swap;
   }
+  jd.benchmark.currency = inferPayCurrency(jd.location, jd.benchmark.market, jd.benchmark.currency || "PKR");
   return jd;
 }
 
@@ -608,7 +665,7 @@ export async function persistRoleJd(ownerId: string, need: string, jd: RoleJd) {
         create: {
           baseMin: jd.benchmark.baseMin,
           baseMax: jd.benchmark.baseMax,
-          currency: "PKR",
+          currency: jd.benchmark.currency,
           commissionNotes: jd.benchmark.commissionNotes,
           perksJson: jd.benchmark.perks,
           sourcesJson: jd.benchmark.sources,
@@ -636,6 +693,7 @@ export async function buildInterviewPack(input: {
   redFlags: string[];
   baseMin: number;
   baseMax: number;
+  currency: string;
   commissionNotes: string;
 }): Promise<InterviewPack> {
   const raw = await completeJson<unknown>({
@@ -692,12 +750,14 @@ export async function buildInterviewPack(input: {
       "Each question needs a spoken prompt and the answer that should pass.",
       "Scoring categories must add to 100.",
       "Do not reuse another role's questions or rubric.",
+      `The pay check must use ${input.currency} and the listed range ${input.baseMin} to ${input.baseMax}. Do not switch currency.`,
     ].join(" "),
     input: JSON.stringify(input),
   });
 
   const pack = interviewPackSchema.parse(clipInterviewPack(raw));
   pack.rubric.categories = normalizeRubricWeights(pack.rubric.categories);
+  pack.payAvailabilityCheck = spokenPayCheck(input);
   return pack;
 }
 

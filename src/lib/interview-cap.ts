@@ -2,7 +2,7 @@ import { interviewCapSeconds } from "@/lib/cap";
 import { emptyUsage } from "@/lib/cost";
 import { prisma } from "@/lib/prisma";
 import { hangupOpenAiCall } from "@/lib/realtime-hangup";
-import { scoreInterview } from "@/lib/score";
+import { candidateSpoke, scoreInterview } from "@/lib/score";
 
 export function armInterviewCap(sessionId: string, openaiCallId: string | null) {
   const capMs = interviewCapSeconds() * 1000;
@@ -26,10 +26,11 @@ export async function expireInterviewIfLive(sessionId: string) {
   if (durationSec < capSeconds) return;
 
   await hangupOpenAiCall(interview.openaiCallId);
+  const spoke = candidateSpoke(interview.transcriptJson);
   await prisma.interviewSession.update({
     where: { id: sessionId },
     data: {
-      status: "expired",
+      status: spoke ? "expired" : "aborted",
       endedAt: new Date(),
       durationSec: Math.min(durationSec, capSeconds),
     },
@@ -55,9 +56,11 @@ export async function expireInterviewIfLive(sessionId: string) {
     },
   });
 
-  try {
-    await scoreInterview(sessionId);
-  } catch {
-    // Cost row already exists; scoring failure is logged in scoreInterview.
+  if (spoke) {
+    try {
+      await scoreInterview(sessionId);
+    } catch {
+      // Cost row already exists; scoring failure is logged in scoreInterview.
+    }
   }
 }

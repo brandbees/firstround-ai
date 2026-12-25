@@ -44,6 +44,7 @@ export async function POST(_request: Request, ctx: { params: Promise<{ id: strin
       redFlags,
       baseMin: role.compBenchmark?.baseMin ?? 0,
       baseMax: role.compBenchmark?.baseMax ?? 0,
+      currency: role.compBenchmark?.currency ?? "PKR",
       commissionNotes: role.compBenchmark?.commissionNotes ?? "AI estimate",
     });
     await persistInterviewPack(role.id, pack);
