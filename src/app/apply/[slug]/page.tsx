@@ -6,6 +6,7 @@ import { ToastProvider } from "@/components/ui/toast";
 import {
   candidateInterviewDone,
   candidateReady,
+  candidateSavedCall,
   loadApplyCandidate,
 } from "@/lib/apply-access";
 import { encodeInviteToken, inviteLivePath } from "@/lib/invite";
@@ -140,7 +141,12 @@ export default async function ApplyPage({
     return (
       <div className="min-h-screen bg-bg text-text">
         <ApplyHeader />
-        <ApplyComplete title={role.title} name={candidate.name} locationLine={locationLine} />
+        <ApplyComplete
+          title={role.title}
+          name={candidate.name}
+          locationLine={locationLine}
+          {...candidateSavedCall(candidate)}
+        />
         <PoweredBy />
       </div>
     );

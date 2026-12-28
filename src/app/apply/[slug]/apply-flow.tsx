@@ -291,7 +291,11 @@ export function ApplyFlow({
               onChange={(event) => setConsent(event.target.checked)}
               className="mt-1.5 h-5 w-5"
             />
-            I agree to mic use, a saved recording, and a transcript of this screening call.
+            I agree to mic use, a saved recording, and a transcript. An AI interviewer will ask the
+            questions. A person on the hiring team decides what happens next.{" "}
+            <a href="/privacy" className="underline decoration-border underline-offset-4">
+              Privacy
+            </a>
           </label>
           {error ? <p className="text-[18px] leading-7 text-danger">{error}</p> : null}
           <Button type="submit" disabled={pending} className="w-full">

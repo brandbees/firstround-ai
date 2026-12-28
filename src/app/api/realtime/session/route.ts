@@ -4,6 +4,7 @@ import { auth } from "@/auth";
 import { interviewCapSeconds } from "@/lib/cap";
 import { interviewIceServers } from "@/lib/ice-servers";
 import { candidateReady } from "@/lib/apply-access";
+import { candidateSpoke } from "@/lib/score";
 import { inviteIsActive } from "@/lib/invite";
 import { readApplySession } from "@/lib/apply-cookie";
 import { armConnectWatchdog, armInterviewCap } from "@/lib/interview-cap";
@@ -82,12 +83,19 @@ export async function POST(request: Request) {
     if (!candidateReady(candidate)) {
       return NextResponse.json({ error: "Upload your PDF before starting the call" }, { status: 400 });
     }
-    const finished = await prisma.interviewSession.findFirst({
+    const finished = await prisma.interviewSession.findMany({
       where: { candidateId: candidate.id, status: { in: ["completed", "expired"] } },
-      select: { id: true },
+      select: { transcriptJson: true },
     });
-    if (finished) {
+    const locked = finished.some((row) => candidateSpoke(row.transcriptJson)) && !candidate.retryAllowed;
+    if (locked) {
       return NextResponse.json({ error: "This screening call is already complete" }, { status: 409 });
+    }
+    if (candidate.retryAllowed) {
+      await prisma.candidate.update({
+        where: { id: candidate.id },
+        data: { retryAllowed: false },
+      });
     }
     const openCall = await prisma.interviewSession.findFirst({
       where: { candidateId: candidate.id, status: "in_progress" },

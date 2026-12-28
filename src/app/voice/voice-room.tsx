@@ -47,6 +47,8 @@ export function VoiceRoom({
   const [lines, setLines] = useState<Line[]>([]);
   const [draft, setDraft] = useState<Line | null>(null);
   const [result, setResult] = useState<{ durationSec: number; costUsd: number } | null>(null);
+  const [micReady, setMicReady] = useState(false);
+  const [micNote, setMicNote] = useState<string | null>(null);
 
   const pcRef = useRef<RTCPeerConnection | null>(null);
   const dcRef = useRef<RTCDataChannel | null>(null);
@@ -275,6 +277,57 @@ export function VoiceRoom({
     if (!sent) void persistProgress(true);
   }
 
+  async function postAudio(sessionId: string, blob: Blob, keepalive = false) {
+    const form = new FormData();
+    form.set("sessionId", sessionId);
+    form.set("audio", blob, `call.${blob.type.includes("mp4") ? "m4a" : "webm"}`);
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      try {
+        const response = await fetch("/api/realtime/audio", { method: "POST", body: form, keepalive });
+        if (response.ok) return true;
+      } catch {
+        // Retry below.
+      }
+      await new Promise((resolve) => window.setTimeout(resolve, 350 * (attempt + 1)));
+    }
+    return false;
+  }
+
+  async function checkMic() {
+    setError(null);
+    setMicNote(null);
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+      });
+      const ctx = new AudioContext();
+      if (ctx.state === "suspended") await ctx.resume();
+      const source = ctx.createMediaStreamSource(stream);
+      const analyser = ctx.createAnalyser();
+      analyser.fftSize = 512;
+      source.connect(analyser);
+      const data = new Uint8Array(analyser.frequencyBinCount);
+      let peak = 0;
+      const started = Date.now();
+      while (Date.now() - started < 1200) {
+        analyser.getByteFrequencyData(data);
+        peak = Math.max(peak, ...data);
+        await new Promise((resolve) => window.setTimeout(resolve, 80));
+      }
+      stream.getTracks().forEach((track) => track.stop());
+      await ctx.close().catch(() => undefined);
+      setMicReady(true);
+      setMicNote(peak > 8 ? "Microphone is working." : "Microphone is on. Speak, then check again if this stays quiet.");
+    } catch (err) {
+      setMicReady(false);
+      setError(
+        err instanceof DOMException && (err.name === "NotAllowedError" || err.name === "PermissionDeniedError")
+          ? "Microphone access was blocked. Allow the mic, then check again."
+          : "No working microphone was found. Plug one in or check the browser permission.",
+      );
+    }
+  }
+
   async function uploadAudioSnapshot(keepalive = false) {
     const sessionId = sessionIdRef.current;
     const recorder = recorderRef.current;
@@ -285,10 +338,7 @@ export function VoiceRoom({
     const type = recorder.mimeType || "audio/webm";
     const blob = new Blob(chunksRef.current, { type });
     if (!blob.size) return;
-    const form = new FormData();
-    form.set("sessionId", sessionId);
-    form.set("audio", blob, `call.${type.includes("mp4") ? "m4a" : "webm"}`);
-    await fetch("/api/realtime/audio", { method: "POST", body: form, keepalive }).catch(() => undefined);
+    await postAudio(sessionId, blob, keepalive);
   }
 
   function flushLiveProgress() {
@@ -442,7 +492,6 @@ export function VoiceRoom({
         if (ctx && dest) {
           ctx.createMediaStreamSource(event.streams[0]).connect(dest);
         }
-        startRecorder();
       };
       pc.onconnectionstatechange = () => {
         if (pc.connectionState === "connected") markConnected();
@@ -583,7 +632,13 @@ export function VoiceRoom({
       return;
     }
 
-    const completePromise = fetch("/api/realtime/complete", {
+    const blob = await stopRecorder();
+    stopMedia();
+    if (blob) {
+      await postAudio(sessionId, blob);
+    }
+
+    const response = await fetch("/api/realtime/complete", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -599,17 +654,6 @@ export function VoiceRoom({
         },
       }),
     });
-
-    const blob = await stopRecorder();
-    stopMedia();
-    if (blob) {
-      const form = new FormData();
-      form.set("sessionId", sessionId);
-      form.set("audio", blob, `call.${blob.type.includes("mp4") ? "m4a" : "webm"}`);
-      await fetch("/api/realtime/audio", { method: "POST", body: form }).catch(() => undefined);
-    }
-
-    const response = await completePromise;
     const data = (await response.json()) as { durationSec?: number; costUsd?: number };
     setResult({
       durationSec: data.durationSec ?? elapsed,
@@ -655,8 +699,8 @@ export function VoiceRoom({
           : status === "error"
             ? "Fix the problem below, then start again."
             : consentLocked
-            ? `This call lasts ${capLabel}. Press start when you are ready.`
-            : `This call lasts ${capLabel}. Check the box, then start.`;
+            ? `This call lasts ${capLabel}. Check the microphone, then start.`
+            : `This call lasts ${capLabel}. Check the box and the microphone, then start.`;
 
   return (
     <div className="grid gap-6 lg:grid-cols-[minmax(0,420px)_minmax(0,1fr)]">
@@ -686,19 +730,30 @@ export function VoiceRoom({
               onChange={(event) => setConsent(event.target.checked)}
               className="mt-1.5 h-5 w-5 cursor-pointer"
             />
-            I agree to mic use and a saved recording and transcript
+            I agree to mic use, a saved recording, and a transcript. An AI interviewer asks the questions.
           </label>
         ) : null}
 
         {error ? <p className="mt-4 text-[18px] leading-7 text-danger">{error}</p> : null}
+        {micNote ? <p className="mt-4 text-[18px] leading-7 text-secondary">{micNote}</p> : null}
 
-        <div className="mt-6">
+        <div className="mt-6 flex flex-col gap-3">
+          {status === "idle" || status === "error" || (status === "ended" && allowRetry) ? (
+            <Button type="button" variant="secondary" onClick={() => void checkMic()} className="w-full">
+              Check microphone
+            </Button>
+          ) : null}
           {status === "live" || status === "connecting" ? (
             <Button type="button" variant="secondary" onClick={() => void endCall("user")} className="w-full">
               End call
             </Button>
           ) : status === "ended" && !allowRetry ? null : (
-            <Button type="button" disabled={!consent} onClick={() => void startCall()} className="w-full">
+            <Button
+              type="button"
+              disabled={!consent || !micReady}
+              onClick={() => void startCall()}
+              className="w-full"
+            >
               {status === "ended" ? "Start another call" : "Start call"}
             </Button>
           )}

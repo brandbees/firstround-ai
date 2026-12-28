@@ -26,7 +26,7 @@ export async function GET(request: Request) {
   const invite = state ? await readLinkedinState(state) : null;
 
   if (!invite) {
-    return NextResponse.redirect(appUrl("/"));
+    return NextResponse.redirect(appUrl("/apply"));
   }
 
   const role = await loadOpenRole(invite.slug);
@@ -47,7 +47,7 @@ export async function GET(request: Request) {
     return applyRedirect(invite.slug, token, "unconfigured");
   }
   if (!role || !candidate) {
-    return NextResponse.redirect(appUrl("/"));
+    return NextResponse.redirect(appUrl("/apply"));
   }
 
   try {

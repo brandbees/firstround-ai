@@ -1,7 +1,7 @@
 import { notFound, redirect } from "next/navigation";
 import { PoweredBy } from "@/components/powered-by";
 import { Wordmark } from "@/components/wordmark";
-import { candidateInterviewDone, candidateReady, loadApplyCandidate } from "@/lib/apply-access";
+import { candidateInterviewDone, candidateReady, candidateSavedCall, loadApplyCandidate } from "@/lib/apply-access";
 import { interviewCapSeconds } from "@/lib/cap";
 import { encodeInviteToken, invitePath } from "@/lib/invite";
 import { settleInterruptedInterview } from "@/lib/interview-interrupt";
@@ -65,6 +65,7 @@ export default async function ApplyLivePage({
             title={loaded.role.title}
             name={loaded.candidate.name}
             locationLine={locationLine}
+            {...candidateSavedCall(loaded.candidate)}
           />
         ) : (
           <main className="mx-auto w-full px-4 py-8 md:px-8">

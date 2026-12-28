@@ -1,6 +1,7 @@
 import { prisma } from "@/lib/prisma";
 import { readApplySession } from "@/lib/apply-cookie";
 import { decodeInviteToken, inviteIsActive } from "@/lib/invite";
+import { candidateSpoke } from "@/lib/score";
 import { SEED_ROLE_SLUG } from "@/lib/seed-role";
 
 const candidateInclude = {
@@ -8,7 +9,8 @@ const candidateInclude = {
   sessions: {
     where: { status: { in: ["completed" as const, "expired" as const] } },
     orderBy: { endedAt: "desc" as const },
-    take: 1,
+    take: 5,
+    select: { id: true, transcriptJson: true, audioUrl: true },
   },
 };
 
@@ -74,6 +76,22 @@ export function candidateReady(candidate: {
   return Boolean(candidate?.consentAt && candidate.cvFileUrl);
 }
 
-export function candidateInterviewDone(candidate: { sessions?: { id: string }[] } | null) {
-  return Boolean(candidate?.sessions?.length);
+export function candidateInterviewDone(
+  candidate: {
+    retryAllowed?: boolean;
+    sessions?: { transcriptJson?: unknown }[];
+  } | null,
+) {
+  if (!candidate || candidate.retryAllowed) return false;
+  return Boolean(candidate.sessions?.some((session) => candidateSpoke(session.transcriptJson)));
+}
+
+export function candidateSavedCall(
+  candidate: { sessions?: { transcriptJson?: unknown; audioUrl?: string | null }[] } | null,
+) {
+  const spoken = candidate?.sessions?.find((session) => candidateSpoke(session.transcriptJson));
+  return {
+    hasAudio: Boolean(spoken?.audioUrl),
+    hasTranscript: Boolean(spoken),
+  };
 }

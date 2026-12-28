@@ -1,4 +1,5 @@
 import { englishCaption } from "@/lib/english-caption";
+import { sessionIsRankable, sessionOutcomeLabel } from "@/lib/interview-complete";
 import { prisma } from "@/lib/prisma";
 
 export type ShortlistRow = {
@@ -16,6 +17,12 @@ export type ShortlistRow = {
   hasAudio: boolean;
   highlightStartSec: number;
   highlightEndSec: number;
+  outcome: string;
+};
+
+export type ShortlistPayload = {
+  ranked: ShortlistRow[];
+  review: ShortlistRow[];
 };
 
 type TranscriptLine = { role?: string; text?: string; at?: number };
@@ -86,33 +93,57 @@ export function highlightWindow(lines: TranscriptLine[], quote: string, duration
   return { start, end: Math.min(duration, Math.max(start + 6, rawEnd)) };
 }
 
+function toRow(row: {
+  id: string;
+  status: string;
+  durationSec: number | null;
+  endedAt: Date | null;
+  audioUrl: string | null;
+  transcriptJson: unknown;
+  candidate: { name: string; email: string; linkedinUrl: string | null };
+  score: { totalScore: number | null; redFlagsJson: unknown; highlightsJson: unknown } | null;
+}): ShortlistRow {
+  const quote = asQuote(row.score?.highlightsJson);
+  const window = highlightWindow(asTranscript(row.transcriptJson), quote, row.durationSec);
+  return {
+    sessionId: row.id,
+    name: row.candidate.name,
+    email: row.candidate.email,
+    linkedinUrl: row.candidate.linkedinUrl,
+    status: row.status,
+    durationSec: row.durationSec,
+    endedAt: row.endedAt?.toISOString() ?? null,
+    totalScore: row.score?.totalScore ?? null,
+    redFlags: asFlags(row.score?.redFlagsJson),
+    summary: asSummary(row.score?.highlightsJson),
+    quote,
+    hasAudio: Boolean(row.audioUrl),
+    highlightStartSec: window.start,
+    highlightEndSec: window.end,
+    outcome: sessionOutcomeLabel(row),
+  };
+}
+
 export async function loadShortlist(roleId: string): Promise<ShortlistRow[]> {
+  const payload = await loadShortlistBoard(roleId);
+  return payload.ranked;
+}
+
+export async function loadShortlistBoard(roleId: string): Promise<ShortlistPayload> {
   const sessions = await prisma.interviewSession.findMany({
-    where: { roleId, status: { in: ["completed", "expired"] } },
+    where: { roleId, status: { in: ["completed", "expired", "aborted"] } },
     include: { candidate: true, score: true },
     orderBy: { endedAt: "desc" },
   });
 
-  return sessions.map((row) => {
-    const quote = asQuote(row.score?.highlightsJson);
-    const window = highlightWindow(asTranscript(row.transcriptJson), quote, row.durationSec);
-    return {
-      sessionId: row.id,
-      name: row.candidate.name,
-      email: row.candidate.email,
-      linkedinUrl: row.candidate.linkedinUrl,
-      status: row.status,
-      durationSec: row.durationSec,
-      endedAt: row.endedAt?.toISOString() ?? null,
-      totalScore: row.score?.totalScore ?? null,
-      redFlags: asFlags(row.score?.redFlagsJson),
-      summary: asSummary(row.score?.highlightsJson),
-      quote,
-      hasAudio: Boolean(row.audioUrl),
-      highlightStartSec: window.start,
-      highlightEndSec: window.end,
-    };
-  });
+  const ranked: ShortlistRow[] = [];
+  const review: ShortlistRow[] = [];
+  for (const row of sessions) {
+    const mapped = toRow(row);
+    if (sessionIsRankable(row)) ranked.push(mapped);
+    else review.push(mapped);
+  }
+  return { ranked, review };
 }
 
 export function csvCell(value: string | number | null | undefined) {

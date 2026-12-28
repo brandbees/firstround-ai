@@ -4,6 +4,7 @@ import { prisma } from "@/lib/prisma";
 import { interviewCapSeconds } from "@/lib/cap";
 import { costUsd, emptyUsage, type UsageTotals } from "@/lib/cost";
 import { englishTranscript } from "@/lib/english-caption";
+import { stampInterviewAudioDuration } from "@/lib/audio-duration";
 import { hangupOpenAiCall } from "@/lib/realtime-hangup";
 import { rescoreIfSpeechArrived, saveInterviewTranscript } from "@/lib/interview-progress";
 import { interviewWasLive, scoreInterview } from "@/lib/score";
@@ -133,6 +134,14 @@ export async function POST(request: Request) {
         },
       },
     });
+  }
+
+  const audioRow = await prisma.interviewSession.findUnique({
+    where: { id: interview.id },
+    select: { audioUrl: true, durationSec: true },
+  });
+  if (audioRow?.audioUrl) {
+    await stampInterviewAudioDuration(audioRow.audioUrl, audioRow.durationSec).catch(() => undefined);
   }
 
   if ((status === "completed" || status === "expired") && !alreadyDone) {

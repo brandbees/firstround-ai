@@ -14,7 +14,7 @@ export async function GET(request: Request, ctx: { params: Promise<{ slug: strin
   const token = new URL(request.url).searchParams.get("t") ?? "";
   const applyUrl = appUrl(invitePath(slug, token || null));
   if (!role) {
-    return NextResponse.redirect(appUrl("/"));
+    return NextResponse.redirect(appUrl(invitePath(slug)));
   }
 
   const loaded = await loadApplyCandidate(slug, token || null);

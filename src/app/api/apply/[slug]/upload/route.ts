@@ -44,7 +44,7 @@ export async function POST(request: Request, ctx: { params: Promise<{ slug: stri
     data: {
       cvFileUrl,
       parsedProfileJson: parsed,
-      linkedinUrl: loaded.candidate.linkedinUrl ?? linkedinFromPdf,
+      linkedinUrl: loaded.candidate.linkedinUrl || linkedinFromPdf,
     },
   });
 

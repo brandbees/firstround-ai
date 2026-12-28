@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { saveInterviewAudio } from "@/lib/audio-store";
+import { stampInterviewAudioDuration } from "@/lib/audio-duration";
 import { canAccessInterview } from "@/lib/interview-access";
 import { prisma } from "@/lib/prisma";
 
@@ -36,6 +37,13 @@ export async function POST(request: Request) {
     where: { id: sessionId },
     data: { audioUrl },
   });
+  const latest = await prisma.interviewSession.findUnique({
+    where: { id: sessionId },
+    select: { durationSec: true, status: true },
+  });
+  if (latest?.durationSec && latest.status !== "in_progress") {
+    await stampInterviewAudioDuration(audioUrl, latest.durationSec).catch(() => undefined);
+  }
   await prisma.interviewEvent.create({
     data: {
       sessionId,

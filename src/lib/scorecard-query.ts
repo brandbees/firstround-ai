@@ -1,3 +1,4 @@
+import { sessionOutcomeLabel } from "@/lib/interview-complete";
 import { prisma } from "@/lib/prisma";
 
 export const SCORECARD_PAGE_SIZE = 5;
@@ -10,6 +11,7 @@ export type ScorecardRow = {
   durationSec: number | null;
   totalScore: number | null;
   costUsd: number | null;
+  outcome: string;
 };
 
 export type ScorecardPayload = {
@@ -24,8 +26,8 @@ export type ScorecardPayload = {
   score: string;
 };
 
-function asStatus(value: string | null): "all" | "completed" | "expired" {
-  return value === "completed" || value === "expired" ? value : "all";
+function asStatus(value: string | null): "all" | "completed" | "expired" | "aborted" | "review" {
+  return value === "completed" || value === "expired" || value === "aborted" || value === "review" ? value : "all";
 }
 
 function asScore(value: string | null): "all" | "high" | "mid" | "low" | "none" {
@@ -44,7 +46,10 @@ export async function loadScorecards(
 
   const where = {
     roleId,
-    status: status === "all" ? { in: ["completed" as const, "expired" as const] } : status,
+    status:
+      status === "all" || status === "review"
+        ? { in: ["completed" as const, "expired" as const, "aborted" as const] }
+        : status,
     ...(q
       ? {
           candidate: {
@@ -94,6 +99,7 @@ export async function loadScorecards(
           : row.cost
             ? Number(row.cost.costUsd)
             : null,
+      outcome: sessionOutcomeLabel(row),
     })),
     page,
     pageCount,

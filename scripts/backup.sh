@@ -17,5 +17,10 @@ out="backups/firstround-${stamp}.sql"
 docker compose exec -T db pg_dump -U "$USER_NAME" -d "$DB_NAME" --no-owner --format=plain -f /tmp/firstround-backup.sql
 docker compose cp "db:/tmp/firstround-backup.sql" "$out"
 docker compose exec -T db rm -f /tmp/firstround-backup.sql
+files="backups/firstround-files-${stamp}.tgz"
+if [ -d data ]; then
+  tar -czf "$files" data/audio data/cv 2>/dev/null || tar -czf "$files" data
+fi
 find backups -name 'firstround-*.sql' -mtime +7 -delete
+find backups -name 'firstround-files-*.tgz' -mtime +7 -delete
 echo "Wrote $out"

@@ -1,4 +1,5 @@
 import { prisma } from "@/lib/prisma";
+import { candidateSpoke } from "@/lib/score";
 import { SEED_ROLE_SLUG } from "@/lib/seed-role";
 
 export const DESK_PAGE_SIZE = 10;
@@ -64,19 +65,21 @@ export async function loadDesk(ownerId: string, filters: ReturnType<typeof parse
     ...(filters.mode !== "all" ? { workMode: filters.mode as "remote" | "hybrid" | "onsite" } : {}),
   };
 
-  const [open, draft, closed, candidates, finished, filteredCount] = await Promise.all([
+  const [open, draft, closed, candidates, finishedRows, filteredCount] = await Promise.all([
     prisma.role.count({ where: { ...ownerWhere, status: "open" } }),
     prisma.role.count({ where: { ...ownerWhere, status: "draft" } }),
     prisma.role.count({ where: { ...ownerWhere, status: "closed" } }),
     prisma.candidate.count({ where: { role: ownerWhere } }),
-    prisma.interviewSession.count({
+    prisma.interviewSession.findMany({
       where: {
         role: ownerWhere,
         status: { in: ["completed", "expired"] },
       },
+      select: { transcriptJson: true },
     }),
     prisma.role.count({ where: filterWhere }),
   ]);
+  const finished = finishedRows.filter((row) => candidateSpoke(row.transcriptJson)).length;
 
   const pageCount = Math.max(1, Math.ceil(filteredCount / DESK_PAGE_SIZE));
   const page = Math.min(filters.page, pageCount);

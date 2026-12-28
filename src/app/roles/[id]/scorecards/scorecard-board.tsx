@@ -12,7 +12,8 @@ import type { ScorecardPayload } from "@/lib/scorecard-query";
 const STATUS_OPTIONS = [
   { value: "all", label: "All statuses" },
   { value: "completed", label: "Completed" },
-  { value: "expired", label: "Expired" },
+  { value: "expired", label: "Time ended" },
+  { value: "aborted", label: "Could not connect" },
 ];
 
 const SCORE_OPTIONS = [
@@ -155,7 +156,7 @@ export function ScorecardBoard({
               <div>
                 <p className="text-[18px] font-medium leading-7">{row.name}</p>
                 <p className="text-[16px] leading-6 text-secondary">
-                  {row.email} · {row.status}
+                  {row.email} · {row.outcome}
                   {row.durationSec != null ? ` · ${row.durationSec}s` : ""}
                 </p>
               </div>
@@ -163,7 +164,7 @@ export function ScorecardBoard({
                 <p className="text-[18px] font-medium tabular-nums leading-7">
                   {row.totalScore != null ? row.totalScore : "—"}
                   <span className="ml-3 text-[16px] font-normal text-secondary">
-                    {row.costUsd != null ? `$${row.costUsd.toFixed(4)}` : ""}
+                    {row.costUsd != null ? `$${row.costUsd.toFixed(4)}` : "Cost unknown"}
                   </span>
                 </p>
                 <Link

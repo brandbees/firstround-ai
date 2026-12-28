@@ -55,7 +55,7 @@ export function ScorecardPanels({
   jump: string;
   categories: ScoreCategory[];
   quotes: ScoreQuote[];
-  lines: { role: string; text: string }[];
+  lines: { role: string; text: string; at?: number }[];
 }) {
   const { toast } = useToast();
   const [tab, setTab] = useState(jump ? "transcript" : asScoreTab(initialTab));
@@ -172,7 +172,10 @@ export function ScorecardPanels({
                   id={`transcript-line-${index}`}
                   className={index === jumpIndex ? "rounded-lg bg-bg px-3 py-2" : undefined}
                 >
-                  <p className="text-[14px] font-medium leading-5 text-secondary">{line.role}</p>
+                  <p className="text-[14px] font-medium leading-5 text-secondary">
+                    {line.role}
+                    {typeof line.at === "number" ? ` · ${Math.round(line.at)}s` : ""}
+                  </p>
                   <p className="mt-1 text-[18px] leading-7">{line.text}</p>
                 </li>
               ))}

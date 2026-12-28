@@ -113,9 +113,11 @@ function Modal({
 export function ShortlistBoard({
   roleId,
   rows,
+  reviewRows = [],
 }: {
   roleId: string;
   rows: ShortlistRow[];
+  reviewRows?: ShortlistRow[];
 }) {
   const [sort, setSort] = useState<SortKey>("score");
   const [playingId, setPlayingId] = useState<string | null>(null);
@@ -321,6 +323,38 @@ export function ShortlistBoard({
           </ol>
         </>
       )}
+
+      {reviewRows.length > 0 ? (
+        <div className="border-t border-border px-4 py-5 md:px-5">
+          <h2 className="text-[18px] font-semibold leading-7">Needs review</h2>
+          <p className="mt-1 text-[16px] leading-6 text-secondary">
+            These calls are not ranked. Open a scorecard to allow another try if the candidate should continue.
+          </p>
+          <ul className="mt-4 divide-y divide-border">
+            {reviewRows.map((row) => (
+              <li key={row.sessionId} className="flex flex-wrap items-center justify-between gap-3 py-3">
+                <div>
+                  <Link
+                    href={`/roles/${roleId}/scorecards/${row.sessionId}`}
+                    className="text-[16px] font-medium leading-6 hover:text-accent"
+                  >
+                    {row.name}
+                  </Link>
+                  <p className="text-[14px] leading-5 text-secondary">
+                    {row.email} · {row.outcome}
+                  </p>
+                </div>
+                <Link
+                  href={`/roles/${roleId}/scorecards/${row.sessionId}`}
+                  className="inline-flex h-10 cursor-pointer items-center rounded-lg border border-border bg-surface px-3 text-[16px] font-medium leading-6 hover:bg-bg"
+                >
+                  Open
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
 
       {flagRow ? (
         <Modal title={`${flagRow.name} red flags`} onClose={() => setFlagRow(null)}>

@@ -40,6 +40,12 @@ export async function deleteInterviewAudio(sessionId: string, audioUrl?: string 
   );
 }
 
+export async function writeInterviewAudio(audioUrl: string, bytes: Buffer) {
+  const fileName = path.basename(audioUrl);
+  if (!/^[a-z0-9]+\.(webm|m4a|ogg|wav|mp3)$/i.test(fileName)) return;
+  await writeFile(path.join(AUDIO_DIR, fileName), bytes);
+}
+
 export async function readInterviewAudio(audioUrl: string | null | undefined) {
   if (!audioUrl) return null;
   const fileName = path.basename(audioUrl);

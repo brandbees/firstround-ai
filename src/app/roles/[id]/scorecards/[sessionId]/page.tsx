@@ -5,7 +5,9 @@ import { AppShell } from "@/components/app-shell";
 import { Panel } from "@/components/ui/panel";
 import { prisma } from "@/lib/prisma";
 import { englishCaption } from "@/lib/english-caption";
+import { cvIdentityMismatch, flagKind, sessionOutcomeLabel } from "@/lib/interview-complete";
 import type { ScoreCategory, ScoreHighlights } from "@/lib/score";
+import { AllowRetry } from "./allow-retry";
 import { DeleteScorecard } from "./delete-scorecard";
 import { ScorecardPanels } from "./scorecard-panels";
 
@@ -54,10 +56,16 @@ function asLines(value: unknown) {
   if (!Array.isArray(value)) return [];
   return value.flatMap((item) => {
     if (!item || typeof item !== "object") return [];
-    const row = item as { role?: unknown; text?: unknown };
+    const row = item as { role?: unknown; text?: unknown; at?: unknown };
     const text = englishCaption(typeof row.text === "string" ? row.text : "");
     if (!text) return [];
-    return [{ role: row.role === "candidate" ? "Candidate" : "Interviewer", text }];
+    return [
+      {
+        role: row.role === "candidate" ? "Candidate" : "Interviewer",
+        text,
+        at: typeof row.at === "number" && Number.isFinite(row.at) ? row.at : undefined,
+      },
+    ];
   });
 }
 
@@ -92,12 +100,21 @@ export default async function ScorecardPage({
 
   const categories = asCategories(interview.score?.categoryScoresJson);
   const flags = asFlags(interview.score?.redFlagsJson);
+  const callFlags = flags.filter((flag) => flagKind(flag) === "call");
+  const candidateFlags = flags.filter((flag) => flagKind(flag) === "candidate");
+  if (cvIdentityMismatch(interview.candidate.email, interview.candidate.parsedProfileJson)) {
+    candidateFlags.push("PDF email does not match the invited email");
+  }
   const highlights = asHighlights(interview.score?.highlightsJson);
   const lines = asLines(interview.transcriptJson);
-  const callCost = interview.cost ? Number(interview.cost.costUsd) : highlights.callCostUsd;
+  const callCost = interview.cost ? Number(interview.cost.costUsd) : null;
+  const scoringCost = interview.score ? highlights.scoringCostUsd : null;
   const totalCost =
-    interview.score?.apiCostUsd != null ? Number(interview.score.apiCostUsd) : callCost;
+    interview.score?.apiCostUsd != null
+      ? Number(interview.score.apiCostUsd)
+      : callCost;
   const hasAudio = Boolean(interview.audioUrl);
+  const outcome = sessionOutcomeLabel(interview);
 
   return (
     <AppShell email={session.user.email}>
@@ -109,9 +126,19 @@ export default async function ScorecardPage({
               {interview.candidate.name}
             </h1>
             <p className="mt-3 text-[18px] leading-7">
-              {role.title} · {interview.status}
+              {role.title} · {outcome}
               {interview.durationSec != null ? ` · ${interview.durationSec}s` : ""}
             </p>
+            {interview.candidate.cvFileUrl ? (
+              <p className="mt-2 text-[16px] leading-6">
+                <a
+                  href={`/api/roles/${role.id}/cv/${interview.candidate.id}`}
+                  className="underline decoration-border underline-offset-4 hover:text-accent"
+                >
+                  Open PDF
+                </a>
+              </p>
+            ) : null}
           </div>
           <div className="flex flex-wrap items-center gap-3">
             <Link
@@ -120,6 +147,7 @@ export default async function ScorecardPage({
             >
               Back to scorecards
             </Link>
+            <AllowRetry sessionId={interview.id} name={interview.candidate.name} />
             <DeleteScorecard sessionId={interview.id} roleId={role.id} name={interview.candidate.name} />
           </div>
         </div>
@@ -137,6 +165,9 @@ export default async function ScorecardPage({
               ) : (
                 <p className="mt-6 text-[18px] leading-7 text-secondary">Scoring has not finished for this call.</p>
               )}
+              <p className="mt-4 text-[16px] leading-6 text-secondary">
+                A person decides whether to continue. This score is a draft from the call.
+              </p>
             </Panel>
 
             <ScorecardPanels
@@ -152,25 +183,48 @@ export default async function ScorecardPage({
             <Panel className="p-6">
               <h2 className="text-[24px] font-semibold leading-8">Recording</h2>
               {hasAudio ? (
-                <audio
-                  className="mt-4 w-full"
-                  controls
-                  preload="metadata"
-                  src={`/api/interviews/${interview.id}/audio`}
-                >
-                  Your browser cannot play this recording.
-                </audio>
+                <>
+                  <audio
+                    className="mt-4 w-full"
+                    controls
+                    preload="metadata"
+                    src={`/api/interviews/${interview.id}/audio`}
+                  >
+                    Your browser cannot play this recording.
+                  </audio>
+                  {interview.durationSec != null ? (
+                    <p className="mt-2 text-[16px] leading-6 text-secondary">
+                      Call length {interview.durationSec}s
+                    </p>
+                  ) : null}
+                </>
               ) : (
-                <p className="mt-4 text-[18px] leading-7 text-secondary">No recording saved for this screen.</p>
+                <p className="mt-4 text-[18px] leading-7 text-secondary">
+                  No recording saved. Allow a retry if the candidate should try again.
+                </p>
               )}
             </Panel>
             <Panel className="p-6">
-              <h2 className="text-[24px] font-semibold leading-8">Red flags</h2>
-              {flags.length === 0 ? (
+              <h2 className="text-[24px] font-semibold leading-8">Call issues</h2>
+              {callFlags.length === 0 ? (
                 <p className="mt-4 text-[18px] leading-7 text-secondary">None recorded.</p>
               ) : (
                 <ul className="mt-4 flex flex-col gap-3">
-                  {flags.map((flag) => (
+                  {callFlags.map((flag) => (
+                    <li key={flag} className="text-[18px] leading-7">
+                      {flag}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </Panel>
+            <Panel className="p-6">
+              <h2 className="text-[24px] font-semibold leading-8">Candidate flags</h2>
+              {candidateFlags.length === 0 ? (
+                <p className="mt-4 text-[18px] leading-7 text-secondary">None recorded.</p>
+              ) : (
+                <ul className="mt-4 flex flex-col gap-3">
+                  {candidateFlags.map((flag) => (
                     <li key={flag} className="text-[18px] leading-7">
                       {flag}
                     </li>
@@ -180,10 +234,18 @@ export default async function ScorecardPage({
             </Panel>
             <Panel className="p-6">
               <h2 className="text-[24px] font-semibold leading-8">API cost</h2>
-              <p className="mt-4 text-[18px] leading-7">Call {money(callCost)}</p>
-              <p className="mt-2 text-[18px] leading-7">Scoring {money(highlights.scoringCostUsd)}</p>
-              <p className="mt-4 text-[24px] font-semibold tabular-nums leading-8">{money(totalCost)}</p>
-              <p className="mt-2 text-[16px] leading-6 text-secondary">Logged for this screen.</p>
+              <p className="mt-4 text-[18px] leading-7">
+                Call {callCost == null ? "unknown" : money(callCost)}
+              </p>
+              <p className="mt-2 text-[18px] leading-7">
+                Scoring {scoringCost == null ? "unknown" : money(scoringCost)}
+              </p>
+              <p className="mt-4 text-[24px] font-semibold tabular-nums leading-8">
+                {totalCost == null ? "Unknown" : money(totalCost)}
+              </p>
+              <p className="mt-2 text-[16px] leading-6 text-secondary">
+                JD, PDF, and pay estimate costs are not in this total.
+              </p>
             </Panel>
           </aside>
         </div>

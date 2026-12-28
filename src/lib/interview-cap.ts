@@ -1,5 +1,4 @@
 import { interviewCapSeconds } from "@/lib/cap";
-import { emptyUsage } from "@/lib/cost";
 import { prisma } from "@/lib/prisma";
 import { hangupOpenAiCall } from "@/lib/realtime-hangup";
 import { interviewWasLive, scoreInterview } from "@/lib/score";
@@ -69,13 +68,11 @@ export async function expireInterviewIfLive(sessionId: string) {
   });
 
   if (!latest.cost) {
-    await prisma.interviewCost.create({
+    await prisma.interviewEvent.create({
       data: {
-        interviewSessionId: sessionId,
-        model: "gpt-realtime-2.1-mini",
-        audioSeconds: Math.min(durationSec, capSeconds),
-        costUsd: 0,
-        rawUsageJson: emptyUsage(),
+        sessionId,
+        type: "cost_unknown",
+        payloadJson: { reason: "server_cap" },
       },
     });
   }

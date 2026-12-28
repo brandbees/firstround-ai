@@ -68,6 +68,9 @@ export function RoleEditor({
     email: string;
     inviteUrl: string | null;
     complete: boolean;
+    expiresLabel: string | null;
+    mailLabel: string;
+    scheduleLabel: string | null;
   }[];
   initialTab: string;
 }) {
@@ -83,7 +86,7 @@ export function RoleEditor({
   );
   const [categories, setCategories] = useState(role.rubricCategories);
   const [perks, setPerks] = useState(role.perks.join("\n"));
-  const [pending, setPending] = useState<"save" | "pack" | "open" | null>(null);
+  const [pending, setPending] = useState<"save" | "pack" | "open" | "close" | null>(null);
   const { toast } = useToast();
   const [tab, setTab] = useState(asRoleTab(initialTab));
 
@@ -222,6 +225,19 @@ export function RoleEditor({
       return;
     }
     toast("Role opened");
+    router.refresh();
+  }
+
+  async function closeRole() {
+    setPending("close");
+    const res = await fetch(`/api/roles/${draft.id}/close`, { method: "POST" });
+    const body = (await res.json().catch(() => null)) as { error?: string } | null;
+    setPending(null);
+    if (!res.ok) {
+      toast(body?.error ?? "Could not close this role", "error");
+      return;
+    }
+    toast("Role closed");
     router.refresh();
   }
 
@@ -374,7 +390,7 @@ export function RoleEditor({
                 </label>
               </div>
               <label className="flex flex-col gap-2 text-[18px] font-medium leading-7">
-                Commission
+                Pay notes
                 <Textarea
                   value={draft.commissionNotes}
                   onChange={(event) => setDraft({ ...draft, commissionNotes: event.target.value })}
@@ -620,7 +636,22 @@ export function RoleEditor({
               "Open role"
             )}
           </Button>
-        ) : null}
+        ) : (
+          <Button
+            variant="secondary"
+            disabled={pending !== null}
+            onClick={() => void closeRole()}
+          >
+            {pending === "close" ? (
+              <>
+                <Spinner className="mr-2" />
+                Closing
+              </>
+            ) : (
+              "Close role"
+            )}
+          </Button>
+        )}
       </div>
     </main>
   );

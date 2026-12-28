@@ -3,6 +3,7 @@ import { auth } from "@/auth";
 import { AppShell } from "@/components/app-shell";
 import { encodeInviteToken, inviteIsActive, inviteUrl } from "@/lib/invite";
 import { prisma } from "@/lib/prisma";
+import { candidateSpoke } from "@/lib/score";
 import {
   asStringList,
   experienceSignalsFrom,
@@ -44,9 +45,9 @@ export default async function RolePage({
     include: {
       sessions: {
         where: { status: { in: ["completed", "expired"] } },
-        select: { id: true },
-        take: 1,
+        select: { id: true, transcriptJson: true },
       },
+      schedules: { orderBy: { scheduledAt: "desc" }, take: 1 },
     },
   });
   const invites = candidates.map((candidate) => {
@@ -59,12 +60,33 @@ export default async function RolePage({
             role: { slug: role.slug },
           })
         : null;
+    const schedule = candidate.schedules[0] ?? null;
     return {
       id: candidate.id,
       name: candidate.name,
       email: candidate.email,
       inviteUrl: token ? inviteUrl(role.slug, token) : null,
-      complete: candidate.sessions.length > 0,
+      complete: candidate.sessions.some((session) => candidateSpoke(session.transcriptJson)),
+      expiresLabel: candidate.inviteExpiresAt
+        ? candidate.inviteExpiresAt.toLocaleDateString("en-GB", {
+            day: "numeric",
+            month: "short",
+            timeZone: "UTC",
+          })
+        : null,
+      mailLabel:
+        candidate.inviteMailSent === true
+          ? "Email sent"
+          : candidate.inviteMailSent === false
+            ? "Email not sent"
+            : "Email status unknown",
+      scheduleLabel: schedule
+        ? `Booked ${schedule.scheduledAt.toLocaleString("en-GB", {
+            timeZone: schedule.timezone || "UTC",
+            dateStyle: "medium",
+            timeStyle: "short",
+          })} (${schedule.timezone})${schedule.reminderSent ? " · reminder sent" : ""}`
+        : null,
     };
   });
 

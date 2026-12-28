@@ -1,8 +1,14 @@
 import NextAuth from "next-auth";
 import Credentials from "next-auth/providers/credentials";
+import { NextResponse } from "next/server";
 import bcrypt from "bcryptjs";
 import { z } from "zod";
+import { appUrl } from "@/lib/app-url";
 import { prisma } from "@/lib/prisma";
+
+if (!process.env.AUTH_URL?.trim() && process.env.APP_URL?.trim()) {
+  process.env.AUTH_URL = process.env.APP_URL.trim();
+}
 
 const credentialsSchema = z.object({
   email: z.string().email(),
@@ -41,6 +47,7 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
       if (
         path.startsWith("/login") ||
         path.startsWith("/apply") ||
+        path.startsWith("/privacy") ||
         path.startsWith("/benchmark") ||
         path.startsWith("/api/auth") ||
         path.startsWith("/api/health") ||
@@ -50,7 +57,11 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
       ) {
         return true;
       }
-      return !!auth;
+      if (auth) return true;
+      const login = appUrl("/login");
+      const nextPath = `${request.nextUrl.pathname}${request.nextUrl.search}`;
+      login.searchParams.set("callbackUrl", nextPath.startsWith("/") ? nextPath : "/");
+      return NextResponse.redirect(login);
     },
     jwt({ token, user }) {
       if (user?.id) token.sub = user.id;

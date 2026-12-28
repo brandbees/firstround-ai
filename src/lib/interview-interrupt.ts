@@ -1,5 +1,6 @@
 import { after } from "next/server";
 import { prisma } from "@/lib/prisma";
+import { stampInterviewAudioDuration } from "@/lib/audio-duration";
 import { hangupOpenAiCall } from "@/lib/realtime-hangup";
 import { interviewWasLive, scoreInterview } from "@/lib/score";
 
@@ -16,6 +17,12 @@ export async function settleInterruptedInterview(candidateId: string) {
     where: { id: open.id },
     include: { events: { select: { type: true } } },
   });
+  if (latest?.audioUrl) {
+    const durationGuess = latest.startedAt
+      ? Math.max(0, Math.round((Date.now() - latest.startedAt.getTime()) / 1000))
+      : 0;
+    await stampInterviewAudioDuration(latest.audioUrl, durationGuess).catch(() => undefined);
+  }
   const live =
     Boolean(latest?.events.some((event) => event.type === "clock_start")) ||
     interviewWasLive(latest?.transcriptJson ?? open.transcriptJson);

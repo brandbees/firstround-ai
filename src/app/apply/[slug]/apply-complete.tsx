@@ -1,20 +1,5 @@
 import { Panel } from "@/components/ui/panel";
 
-const nextSteps = [
-  {
-    title: "Screening is saved",
-    body: "Your recording and transcript stay with this role for the hiring team.",
-  },
-  {
-    title: "The team reviews it",
-    body: "They will look at this first-round voice screen with your PDF.",
-  },
-  {
-    title: "No second call",
-    body: "You do not need to start this screening again. You can close this tab.",
-  },
-];
-
 function firstName(name: string) {
   return name.trim().split(/\s+/)[0] || name;
 }
@@ -23,11 +8,36 @@ export function ApplyComplete({
   title,
   name,
   locationLine,
+  hasAudio,
+  hasTranscript,
 }: {
   title: string;
   name: string;
   locationLine: string;
+  hasAudio: boolean;
+  hasTranscript: boolean;
 }) {
+  const saved =
+    hasAudio && hasTranscript
+      ? "Your recording and transcript stay with this role for the hiring team."
+      : hasTranscript
+        ? "Your transcript is saved. The recording may still be processing."
+        : hasAudio
+          ? "Your recording is saved. The transcript may still be processing."
+          : "This call ended. The hiring team will review what was saved.";
+
+  const nextSteps = [
+    { title: "Screening is saved", body: saved },
+    {
+      title: "The team reviews it",
+      body: "A person will look at this first-round voice screen with your PDF. The score is a draft.",
+    },
+    {
+      title: "No second call unless asked",
+      body: "You do not need to start this screening again unless the hiring team asks you to.",
+    },
+  ];
+
   return (
     <main className="mx-auto w-full px-4 py-8 md:px-8 md:py-12">
       <p className="text-[16px] font-medium leading-6 text-accent">Screening complete</p>

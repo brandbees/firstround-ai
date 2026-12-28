@@ -4,7 +4,7 @@ import { AppShell } from "@/components/app-shell";
 import { PoweredBy } from "@/components/powered-by";
 import { Button } from "@/components/ui/button";
 import { prisma } from "@/lib/prisma";
-import { loadShortlist } from "@/lib/shortlist-query";
+import { loadShortlistBoard } from "@/lib/shortlist-query";
 import { ShortlistBoard } from "./shortlist-board";
 
 export default async function RoleShortlistPage({ params }: { params: Promise<{ id: string }> }) {
@@ -19,7 +19,7 @@ export default async function RoleShortlistPage({ params }: { params: Promise<{ 
     notFound();
   }
 
-  const rows = await loadShortlist(role.id);
+  const board = await loadShortlistBoard(role.id);
 
   return (
     <AppShell email={session.user.email}>
@@ -40,7 +40,7 @@ export default async function RoleShortlistPage({ params }: { params: Promise<{ 
             </Button>
           </div>
         </div>
-        <ShortlistBoard roleId={role.id} rows={rows} />
+        <ShortlistBoard roleId={role.id} rows={board.ranked} reviewRows={board.review} />
         <PoweredBy />
       </main>
     </AppShell>
