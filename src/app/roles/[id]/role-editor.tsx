@@ -29,6 +29,7 @@ type RoleDraft = {
   interviewItems: InterviewQuestion[];
   rolePlay: string;
   payAvailabilityCheck: string;
+  shortCall: boolean;
   rubricCategories: RubricCategory[];
   hasPack: boolean;
   currency: string;
@@ -467,7 +468,11 @@ export function RoleEditor({
               <div className="mt-6 grid gap-5">
                 <label className="flex flex-col gap-2 text-[16px] font-medium leading-6">
                   Live scenario
-                  <span className="font-normal text-secondary">About two minutes, after the questions.</span>
+                  <span className="font-normal text-secondary">
+                    {role.shortCall
+                      ? "Used only if time remains on this short test call."
+                      : "About two minutes, after the questions."}
+                  </span>
                   <Textarea
                     className="min-h-24"
                     value={draft.rolePlay}

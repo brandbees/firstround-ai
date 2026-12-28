@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { loadApplyCandidate } from "@/lib/apply-access";
 import { parseCvPdf } from "@/lib/cv-parse";
+import { cvIdentityMismatch } from "@/lib/interview-complete";
 import { isPdfBytes, MAX_CV_BYTES, saveCandidateCv } from "@/lib/cv-store";
 import { prisma } from "@/lib/prisma";
 
@@ -38,23 +39,24 @@ export async function POST(request: Request, ctx: { params: Promise<{ slug: stri
   }
 
   const cvFileUrl = await saveCandidateCv(loaded.candidate.id, bytes);
-  const linkedinFromPdf = parsed.linkedinUrls[0] ?? null;
   await prisma.candidate.update({
     where: { id: loaded.candidate.id },
     data: {
       cvFileUrl,
       parsedProfileJson: parsed,
-      linkedinUrl: loaded.candidate.linkedinUrl || linkedinFromPdf,
     },
   });
 
+  const mismatch = cvIdentityMismatch(loaded.candidate.email, parsed);
   return NextResponse.json({
     ok: true,
     parsed: {
       pages: parsed.pages,
       emails: parsed.emails,
       linkedinUrls: parsed.linkedinUrls,
-      warning: parsed.warning,
+      warning: mismatch
+        ? "PDF email does not match the invited email. The hiring team will review it."
+        : parsed.warning,
     },
   });
 }

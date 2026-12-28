@@ -1,3 +1,4 @@
+import { listedScoreCost } from "@/lib/cost-display";
 import { sessionOutcomeLabel } from "@/lib/interview-complete";
 import { prisma } from "@/lib/prisma";
 
@@ -93,12 +94,7 @@ export async function loadScorecards(
       status: row.status,
       durationSec: row.durationSec,
       totalScore: row.score?.totalScore ?? null,
-      costUsd:
-        row.score?.apiCostUsd != null
-          ? Number(row.score.apiCostUsd)
-          : row.cost
-            ? Number(row.cost.costUsd)
-            : null,
+      costUsd: listedScoreCost({ cost: row.cost, score: row.score }),
       outcome: sessionOutcomeLabel(row),
     })),
     page,

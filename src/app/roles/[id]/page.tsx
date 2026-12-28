@@ -1,6 +1,7 @@
 import { notFound } from "next/navigation";
 import { auth } from "@/auth";
 import { AppShell } from "@/components/app-shell";
+import { interviewCapSeconds } from "@/lib/cap";
 import { encodeInviteToken, inviteIsActive, inviteUrl } from "@/lib/invite";
 import { prisma } from "@/lib/prisma";
 import { candidateSpoke } from "@/lib/score";
@@ -85,7 +86,9 @@ export default async function RolePage({
             timeZone: schedule.timezone || "UTC",
             dateStyle: "medium",
             timeStyle: "short",
-          })} (${schedule.timezone})${schedule.reminderSent ? " · reminder sent" : ""}`
+          })} (${schedule.timezone})${
+            schedule.reminderSent ? " · reminder sent" : " · reminder 1 hour before"
+          }`
         : null,
     };
   });
@@ -112,6 +115,7 @@ export default async function RolePage({
           interviewItems: script.items,
           rolePlay: script.rolePlay,
           payAvailabilityCheck: script.payAvailabilityCheck,
+          shortCall: interviewCapSeconds() <= 180,
           rubricCategories: rubricCategoriesFrom(role.idealProfile?.rubricJson),
           hasPack: hasInterviewPack(
             role.idealProfile?.interviewScriptJson,

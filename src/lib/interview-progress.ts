@@ -1,5 +1,6 @@
 import { after } from "next/server";
 import { costUsd, type UsageTotals } from "@/lib/cost";
+import { usageHasSpend } from "@/lib/cost-display";
 import { englishTranscript } from "@/lib/english-caption";
 import { prisma } from "@/lib/prisma";
 import { candidateSpoke, scoreInterview } from "@/lib/score";
@@ -35,7 +36,7 @@ export async function saveInterviewUsage(
   usage: UsageTotals | undefined,
   durationSec: number,
 ) {
-  if (!usage) return;
+  if (!usage || !usageHasSpend(usage)) return;
   const usd = costUsd(MODEL, usage);
   await prisma.interviewCost.upsert({
     where: { interviewSessionId: sessionId },

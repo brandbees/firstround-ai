@@ -1,9 +1,11 @@
 import NextAuth from "next-auth";
 import Credentials from "next-auth/providers/credentials";
+import { headers } from "next/headers";
 import { NextResponse } from "next/server";
 import bcrypt from "bcryptjs";
 import { z } from "zod";
 import { appUrl } from "@/lib/app-url";
+import { allowRate } from "@/lib/rate-limit";
 import { prisma } from "@/lib/prisma";
 
 if (!process.env.AUTH_URL?.trim() && process.env.APP_URL?.trim()) {
@@ -26,6 +28,13 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
         password: { label: "Password", type: "password" },
       },
       authorize: async (credentials) => {
+        const headerList = await headers();
+        const ip =
+          headerList.get("x-forwarded-for")?.split(",")[0]?.trim() ||
+          headerList.get("x-real-ip")?.trim() ||
+          "local";
+        if (!allowRate(`login:${ip}`, 8, 10 * 60 * 1000)) return null;
+
         const parsed = credentialsSchema.safeParse(credentials);
         if (!parsed.success) return null;
 

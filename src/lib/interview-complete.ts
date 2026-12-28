@@ -45,3 +45,21 @@ export function cvIdentityMismatch(email: string, parsed: unknown) {
   const target = email.trim().toLowerCase();
   return !found.some((item) => item.trim().toLowerCase() === target);
 }
+
+function normalizedName(value: string) {
+  return value
+    .toLowerCase()
+    .replace(/[^a-z\s]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+export function cvNameMismatch(name: string, parsed: unknown) {
+  if (!parsed || typeof parsed !== "object") return false;
+  const guess = (parsed as { nameGuess?: unknown }).nameGuess;
+  if (typeof guess !== "string") return false;
+  const left = normalizedName(name);
+  const right = normalizedName(guess);
+  if (left.length < 3 || right.length < 3) return false;
+  return !left.includes(right) && !right.includes(left);
+}

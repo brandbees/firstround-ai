@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { auth } from "@/auth";
+import { candidatePayCheck } from "@/lib/pay-check";
 import { prisma } from "@/lib/prisma";
 import { SEED_ROLE_SLUG } from "@/lib/seed-role";
 
@@ -108,7 +109,7 @@ export async function PATCH(request: Request, ctx: { params: Promise<{ id: strin
         interviewScriptJson: {
           questions,
           rolePlay: data.rolePlay,
-          payAvailabilityCheck: data.payAvailabilityCheck,
+          payAvailabilityCheck: candidatePayCheck(data.payAvailabilityCheck),
         },
       },
       create: {
@@ -128,7 +129,7 @@ export async function PATCH(request: Request, ctx: { params: Promise<{ id: strin
         interviewScriptJson: {
           questions,
           rolePlay: data.rolePlay,
-          payAvailabilityCheck: data.payAvailabilityCheck,
+          payAvailabilityCheck: candidatePayCheck(data.payAvailabilityCheck),
         },
       },
     }),

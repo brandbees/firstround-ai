@@ -3,15 +3,20 @@
 import { headers } from "next/headers";
 import { AuthError } from "next-auth";
 import { signIn, signOut } from "@/auth";
-import { allowRate } from "@/lib/rate-limit";
+import { isRateLimited } from "@/lib/rate-limit";
+
+function loginIp(headerList: Headers) {
+  return (
+    headerList.get("x-forwarded-for")?.split(",")[0]?.trim() ||
+    headerList.get("x-real-ip")?.trim() ||
+    "local"
+  );
+}
 
 export async function loginAction(formData: FormData) {
   const headerList = await headers();
-  const ip =
-    headerList.get("x-forwarded-for")?.split(",")[0]?.trim() ||
-    headerList.get("x-real-ip")?.trim() ||
-    "local";
-  if (!allowRate(`login:${ip}`, 8, 10 * 60 * 1000)) {
+  const ip = loginIp(headerList);
+  if (isRateLimited(`login:${ip}`, 8, 10 * 60 * 1000)) {
     return { error: "Wait a few minutes, then try again" };
   }
   try {
@@ -22,6 +27,9 @@ export async function loginAction(formData: FormData) {
     });
   } catch (error) {
     if (error instanceof AuthError) {
+      if (isRateLimited(`login:${ip}`, 8, 10 * 60 * 1000)) {
+        return { error: "Wait a few minutes, then try again" };
+      }
       return { error: "Email or password is wrong" };
     }
     throw error;

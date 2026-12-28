@@ -5,7 +5,8 @@ import { AppShell } from "@/components/app-shell";
 import { Panel } from "@/components/ui/panel";
 import { prisma } from "@/lib/prisma";
 import { englishCaption } from "@/lib/english-caption";
-import { cvIdentityMismatch, flagKind, sessionOutcomeLabel } from "@/lib/interview-complete";
+import { listedCallCost, listedScoreCost } from "@/lib/cost-display";
+import { cvIdentityMismatch, cvNameMismatch, flagKind, sessionOutcomeLabel } from "@/lib/interview-complete";
 import type { ScoreCategory, ScoreHighlights } from "@/lib/score";
 import { AllowRetry } from "./allow-retry";
 import { DeleteScorecard } from "./delete-scorecard";
@@ -105,14 +106,22 @@ export default async function ScorecardPage({
   if (cvIdentityMismatch(interview.candidate.email, interview.candidate.parsedProfileJson)) {
     candidateFlags.push("PDF email does not match the invited email");
   }
+  if (cvNameMismatch(interview.candidate.name, interview.candidate.parsedProfileJson)) {
+    candidateFlags.push("PDF name does not match the candidate name");
+  }
   const highlights = asHighlights(interview.score?.highlightsJson);
   const lines = asLines(interview.transcriptJson);
-  const callCost = interview.cost ? Number(interview.cost.costUsd) : null;
-  const scoringCost = interview.score ? highlights.scoringCostUsd : null;
-  const totalCost =
-    interview.score?.apiCostUsd != null
-      ? Number(interview.score.apiCostUsd)
-      : callCost;
+  const callCost = listedCallCost(interview.cost);
+  const scoringKnown =
+    interview.score != null &&
+    interview.score.highlightsJson != null &&
+    typeof (interview.score.highlightsJson as { scoringCostUsd?: unknown }).scoringCostUsd === "number";
+  const scoringCost = scoringKnown ? highlights.scoringCostUsd : interview.score ? 0 : null;
+  const totalCost = listedScoreCost({
+    cost: interview.cost,
+    score: interview.score,
+    scoringCostUsd: scoringKnown ? highlights.scoringCostUsd : interview.score ? 0 : null,
+  });
   const hasAudio = Boolean(interview.audioUrl);
   const outcome = sessionOutcomeLabel(interview);
 

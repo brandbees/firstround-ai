@@ -1,3 +1,4 @@
+import { candidatePayCheck } from "@/lib/pay-check";
 import { interviewScriptFrom } from "@/lib/role-view";
 
 export function realtimeInstructions(opts: {
@@ -32,7 +33,9 @@ export function realtimeInstructions(opts: {
     !shortCall && script.rolePlay
       ? `Then run this live scenario in about two minutes. Stay in character only as needed: ${script.rolePlay}`
       : "",
-    script.payAvailabilityCheck ? `Then check pay and availability: ${script.payAvailabilityCheck}` : "",
+    script.payAvailabilityCheck
+      ? `Then check pay and availability: ${candidatePayCheck(script.payAvailabilityCheck)}`
+      : "Then ask their own expected monthly base, notice period, and weekly hours. Do not mention a pay range.",
     opts.candidateName ? `The candidate is ${opts.candidateName}.` : "",
   ];
   return parts.filter(Boolean).join(" ");

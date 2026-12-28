@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { completeJson } from "@/lib/openai-json";
+import { candidatePayCheck, spokenPayCheck as buildSpokenPayCheck } from "@/lib/pay-check";
 import { prisma } from "@/lib/prisma";
 import type { WorkMode } from "@/generated/prisma/client";
 
@@ -404,18 +405,8 @@ function spokenPayCheck(input: {
   baseMin: number;
   baseMax: number;
 }) {
-  const place =
-    input.workMode === "onsite"
-      ? `onsite in ${input.location}`
-      : input.workMode === "hybrid"
-        ? `hybrid in ${input.location}`
-        : `remote with ${input.location}`;
-  const range = `${input.currency} ${input.baseMin.toLocaleString("en-US")} to ${input.baseMax.toLocaleString("en-US")}`;
-  return String(
-    clip(
-      `Confirm they can work ${place}. Ask expected monthly base against the AI estimate of ${range}, plus notice period and hours.`,
-      280,
-    ),
+  return candidatePayCheck(
+    buildSpokenPayCheck({ workMode: input.workMode, location: input.location }),
   );
 }
 
@@ -857,7 +848,7 @@ export async function buildInterviewPack(input: {
       "Each question needs a spoken prompt and the answer that should pass.",
       "Scoring categories must add to 100.",
       "Do not reuse another role's questions or rubric.",
-      `The pay check must use ${input.currency} and the listed range ${input.baseMin} to ${input.baseMax}. Do not switch currency.`,
+      "The pay check must ask the candidate's own expected monthly base, notice period, and hours. Do not mention a pay range or estimate.",
     ].join(" "),
     input: JSON.stringify(input),
   });

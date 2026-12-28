@@ -3,6 +3,7 @@ import { canAccessInterview } from "@/lib/interview-access";
 import { prisma } from "@/lib/prisma";
 import { interviewCapSeconds } from "@/lib/cap";
 import { costUsd, emptyUsage, type UsageTotals } from "@/lib/cost";
+import { usageHasSpend } from "@/lib/cost-display";
 import { englishTranscript } from "@/lib/english-caption";
 import { stampInterviewAudioDuration } from "@/lib/audio-duration";
 import { hangupOpenAiCall } from "@/lib/realtime-hangup";
@@ -49,7 +50,7 @@ export async function POST(request: Request) {
   );
   const overCap = durationSec > capSeconds + 5;
   const usage = body.usage ?? emptyUsage();
-  const usd = costUsd(MODEL, usage);
+  const usd = usageHasSpend(usage) ? costUsd(MODEL, usage) : null;
   const storedDuration = Math.min(durationSec, capSeconds);
   const transcript = englishTranscript(
     Array.isArray(body.transcript) ? (body.transcript as { role?: string; text?: string }[]) : [],
@@ -84,28 +85,30 @@ export async function POST(request: Request) {
 
   await hangupOpenAiCall(interview.openaiCallId);
 
-  await prisma.interviewCost.upsert({
-    where: { interviewSessionId: interview.id },
-    update: {
-      model: MODEL,
-      inputTokens: usage.inputTokens,
-      outputTokens: usage.outputTokens,
-      cachedTokens: usage.cachedTokens,
-      audioSeconds: storedDuration,
-      costUsd: usd,
-      rawUsageJson: usage,
-    },
-    create: {
-      interviewSessionId: interview.id,
-      model: MODEL,
-      inputTokens: usage.inputTokens,
-      outputTokens: usage.outputTokens,
-      cachedTokens: usage.cachedTokens,
-      audioSeconds: storedDuration,
-      costUsd: usd,
-      rawUsageJson: usage,
-    },
-  });
+  if (usd != null) {
+    await prisma.interviewCost.upsert({
+      where: { interviewSessionId: interview.id },
+      update: {
+        model: MODEL,
+        inputTokens: usage.inputTokens,
+        outputTokens: usage.outputTokens,
+        cachedTokens: usage.cachedTokens,
+        audioSeconds: storedDuration,
+        costUsd: usd,
+        rawUsageJson: usage,
+      },
+      create: {
+        interviewSessionId: interview.id,
+        model: MODEL,
+        inputTokens: usage.inputTokens,
+        outputTokens: usage.outputTokens,
+        cachedTokens: usage.cachedTokens,
+        audioSeconds: storedDuration,
+        costUsd: usd,
+        rawUsageJson: usage,
+      },
+    });
+  }
 
   if (!alreadyDone) {
     await prisma.interviewEvent.create({
@@ -153,7 +156,7 @@ export async function POST(request: Request) {
   return NextResponse.json({
     ok: true,
     durationSec: storedDuration,
-    costUsd: usd,
+    costUsd: usd ?? 0,
     totalCostUsd: usd,
     status,
     scored: false,

@@ -24,6 +24,7 @@ export default function PrivacyPage() {
           <ul className="mt-6 flex flex-col gap-4 text-[18px] leading-7">
             <li>The hiring company uses this call only for this role.</li>
             <li>The AI drafts a score. A person decides whether to continue.</li>
+            <li>OpenAI processes the voice call, transcript, CV text, and score draft. Email reminders use Resend.</li>
             <li>The recording, transcript, and PDF stay with this role until the hiring team deletes them.</li>
             <li>Ask the hiring team if you want a copy or deletion of your screening data.</li>
           </ul>

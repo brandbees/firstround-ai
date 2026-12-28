@@ -1,4 +1,6 @@
 import { chatCostUsd } from "@/lib/cost";
+import { listedCallCost } from "@/lib/cost-display";
+import { candidatePayCheck } from "@/lib/pay-check";
 import { englishCaption } from "@/lib/english-caption";
 import { completeJsonWithUsage } from "@/lib/openai-json";
 import { prisma } from "@/lib/prisma";
@@ -158,7 +160,7 @@ export async function scoreInterview(sessionId: string) {
   });
   if (!session) throw new Error("Interview session not found");
 
-  const callCostUsd = session.cost ? Number(session.cost.costUsd) : 0;
+  const callCostUsd = listedCallCost(session.cost);
   const lines = asLines(session.transcriptJson);
   const spoken = candidateText(lines);
   const rubric = rubricCategoriesFrom(session.role.idealProfile?.rubricJson);
@@ -168,7 +170,7 @@ export async function scoreInterview(sessionId: string) {
     const highlights: ScoreHighlights = {
       summary: "No candidate speech was saved for this call.",
       quotes: [],
-      callCostUsd,
+      callCostUsd: callCostUsd ?? 0,
       scoringCostUsd: 0,
       scoringUsage: { inputTokens: 0, outputTokens: 0, cachedTokens: 0 },
     };
@@ -205,7 +207,8 @@ export async function scoreInterview(sessionId: string) {
         "Red flags must be specific: missing must-haves, dealbreakers, empty answers, pay or location mismatch.",
         "Do not reward the interviewer's questions. Vague, generic, or 'I can do anything' answers score low.",
         "Specific examples, ownership, and a completed pay/availability check score higher.",
-        "If pay is far outside the listed range, or the candidate refuses the required location or work mode, add a red flag. That is a dealbreaker: totalScore must be 39 or lower even if the skill answers are decent.",
+        "Judge pay from the candidate's own stated expectation. Do not penalize them for not confirming a range the interviewer mentioned.",
+        "If their stated pay is far outside the role's listed range, or the candidate refuses the required location or work mode, add a red flag. That is a dealbreaker: totalScore must be 39 or lower even if the skill answers are decent.",
         "If the transcript is thin or cut off, say so and keep the score conservative.",
         "If the candidate never spoke, totalScore must be 0.",
       ].join(" "),
@@ -218,7 +221,7 @@ export async function scoreInterview(sessionId: string) {
           redFlags: asStringList(session.role.idealProfile?.redFlagsJson),
           rubric,
           expectedAnswers: script.items,
-          payAvailabilityCheck: script.payAvailabilityCheck,
+          payAvailabilityCheck: candidatePayCheck(script.payAvailabilityCheck),
           pay: {
             currency: session.role.compBenchmark?.currency ?? "PKR",
             baseMin: session.role.compBenchmark?.baseMin ?? null,
@@ -251,14 +254,15 @@ export async function scoreInterview(sessionId: string) {
       .filter((row) => englishCaption(row.quote) && quoteIsReal(row.quote, spoken))
       .slice(0, 5);
     const scoringCostUsd = chatCostUsd(result.usage);
-    const apiCostUsd = Number((callCostUsd + scoringCostUsd).toFixed(6));
+    const apiCostUsd =
+      callCostUsd == null ? null : Number((callCostUsd + scoringCostUsd).toFixed(6));
     const flags = (result.data.redFlags ?? []).map((item) => String(item).slice(0, 220)).slice(0, 8);
     const rawTotal = spoken ? weightedTotal(categoryScores) || clampScore(result.data.totalScore) : 0;
     const totalScore = dealbreakerCap(rawTotal, flags, spoken);
     const highlights: ScoreHighlights = {
       summary: String(result.data.summary ?? "").slice(0, 500),
       quotes: quotes.length ? quotes : fallbackQuote(spoken),
-      callCostUsd,
+      callCostUsd: callCostUsd ?? 0,
       scoringCostUsd,
       scoringUsage: result.usage,
     };
