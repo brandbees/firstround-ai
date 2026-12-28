@@ -15,12 +15,45 @@ export function usageHasSpend(usage: {
   );
 }
 
-export function listedCallCost(cost: { costUsd: unknown } | null | undefined) {
-  return cost ? Number(cost.costUsd) : null;
+export function listedCallCost(
+  cost:
+    | {
+        costUsd: unknown;
+        inputTokens?: number | null;
+        outputTokens?: number | null;
+        cachedTokens?: number | null;
+        rawUsageJson?: unknown;
+      }
+    | null
+    | undefined,
+) {
+  if (!cost) return null;
+  const usd = Number(cost.costUsd);
+  if (!Number.isFinite(usd)) return null;
+  if (usd > 0) return usd;
+  const tokens = (cost.inputTokens ?? 0) + (cost.outputTokens ?? 0) + (cost.cachedTokens ?? 0);
+  if (tokens > 0) return usd;
+  if (cost.rawUsageJson && typeof cost.rawUsageJson === "object") {
+    const raw = cost.rawUsageJson as {
+      inputTokens?: number;
+      outputTokens?: number;
+      transcriptionSeconds?: number;
+      inputAudioTokens?: number;
+      outputAudioTokens?: number;
+    };
+    if (usageHasSpend(raw)) return usd;
+  }
+  return null;
 }
 
 export function listedScoreCost(input: {
-  cost: { costUsd: unknown } | null | undefined;
+  cost: {
+    costUsd: unknown;
+    inputTokens?: number | null;
+    outputTokens?: number | null;
+    cachedTokens?: number | null;
+    rawUsageJson?: unknown;
+  } | null | undefined;
   score: { apiCostUsd: unknown } | null | undefined;
   scoringCostUsd?: number | null;
 }) {
