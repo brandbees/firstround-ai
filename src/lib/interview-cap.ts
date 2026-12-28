@@ -2,7 +2,7 @@ import { interviewCapSeconds } from "@/lib/cap";
 import { emptyUsage } from "@/lib/cost";
 import { prisma } from "@/lib/prisma";
 import { hangupOpenAiCall } from "@/lib/realtime-hangup";
-import { candidateSpoke, scoreInterview } from "@/lib/score";
+import { interviewWasLive, scoreInterview } from "@/lib/score";
 
 export function armInterviewCap(sessionId: string, openaiCallId: string | null) {
   const capMs = interviewCapSeconds() * 1000;
@@ -44,7 +44,7 @@ async function abortIfNeverLive(sessionId: string, openaiCallId: string | null) 
 export async function expireInterviewIfLive(sessionId: string) {
   const interview = await prisma.interviewSession.findUnique({
     where: { id: sessionId },
-    include: { cost: true },
+    include: { cost: true, events: { where: { type: "clock_start" }, take: 1 } },
   });
   if (!interview || interview.status !== "in_progress" || !interview.startedAt) return;
 
@@ -53,11 +53,11 @@ export async function expireInterviewIfLive(sessionId: string) {
   if (durationSec < capSeconds) return;
 
   await hangupOpenAiCall(interview.openaiCallId);
-  const spoke = candidateSpoke(interview.transcriptJson);
+  const live = interviewWasLive(interview.transcriptJson) || interview.events.length > 0;
   await prisma.interviewSession.update({
     where: { id: sessionId },
     data: {
-      status: spoke ? "expired" : "aborted",
+      status: live ? "expired" : "aborted",
       endedAt: new Date(),
       durationSec: Math.min(durationSec, capSeconds),
     },
@@ -83,7 +83,7 @@ export async function expireInterviewIfLive(sessionId: string) {
     },
   });
 
-  if (spoke) {
+  if (live) {
     try {
       await scoreInterview(sessionId);
     } catch {

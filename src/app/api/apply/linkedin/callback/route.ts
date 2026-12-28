@@ -1,9 +1,9 @@
 import { NextResponse } from "next/server";
-import { loadOpenRole } from "@/lib/apply-access";
+import { loadCandidateForRole, loadOpenRole } from "@/lib/apply-access";
 import { attachApplyCookie, setApplyCookie } from "@/lib/apply-cookie";
+import { encodeInviteToken, invitePath } from "@/lib/invite";
 import {
   attachLinkedinPrefill,
-  encodeLinkedinRestore,
   exchangeLinkedinCode,
   linkedinConfigured,
   readLinkedinState,
@@ -11,10 +11,9 @@ import {
 } from "@/lib/linkedin-oauth";
 import { prisma } from "@/lib/prisma";
 
-function applyRedirect(request: Request, slug: string, linkedin?: string, rid?: string) {
-  const url = new URL(`/apply/${slug}`, request.url);
+function applyRedirect(request: Request, slug: string, token: string | null, linkedin?: string) {
+  const url = new URL(invitePath(slug, token), request.url);
   if (linkedin) url.searchParams.set("linkedin", linkedin);
-  if (rid) url.searchParams.set("rid", rid);
   return NextResponse.redirect(url);
 }
 
@@ -23,70 +22,54 @@ export async function GET(request: Request) {
   const error = url.searchParams.get("error");
   const code = url.searchParams.get("code");
   const state = url.searchParams.get("state") ?? "";
-  const slug = state ? await readLinkedinState(state) : null;
+  const invite = state ? await readLinkedinState(state) : null;
 
-  if (!slug) {
+  if (!invite) {
     return NextResponse.redirect(new URL("/", request.url));
   }
+
+  const role = await loadOpenRole(invite.slug);
+  const candidate = role ? await loadCandidateForRole(role.id, invite.candidateId) : null;
+  const token = candidate
+    ? encodeInviteToken({
+        id: candidate.id,
+        inviteNonce: candidate.inviteNonce,
+        inviteExpiresAt: candidate.inviteExpiresAt,
+        role: { slug: invite.slug },
+      })
+    : null;
+
   if (error || !code) {
-    return applyRedirect(request, slug, "denied");
+    return applyRedirect(request, invite.slug, token, "denied");
   }
   if (!linkedinConfigured()) {
-    return applyRedirect(request, slug, "unconfigured");
+    return applyRedirect(request, invite.slug, token, "unconfigured");
   }
-
-  const role = await loadOpenRole(slug);
-  if (!role) {
+  if (!role || !candidate) {
     return NextResponse.redirect(new URL("/", request.url));
   }
 
   try {
     const profile = await exchangeLinkedinCode(code);
     if (!profile.name) {
-      return applyRedirect(request, slug, "error");
+      return applyRedirect(request, invite.slug, token, "error");
     }
 
-    if (!profile.email) {
-      await setLinkedinPrefill(slug, profile.name, "", profile.linkedinUrl);
-      return attachLinkedinPrefill(
-        applyRedirect(
-          request,
-          slug,
-          "email",
-          encodeLinkedinRestore({
-            slug,
-            name: profile.name,
-            linkedinUrl: profile.linkedinUrl,
-          }),
-        ),
-        slug,
-        profile.name,
-        "",
-        profile.linkedinUrl,
-      );
+    if (profile.email && profile.email.toLowerCase() !== candidate.email.toLowerCase()) {
+      return applyRedirect(request, invite.slug, token, "error");
     }
 
-    const existing = await prisma.candidate.findFirst({
-      where: { roleId: role.id, email: profile.email },
+    const linkedinUrl = profile.linkedinUrl || candidate.linkedinUrl || null;
+    await prisma.candidate.update({
+      where: { id: candidate.id },
+      data: {
+        name: profile.name,
+        linkedinUrl,
+      },
     });
-    const linkedinUrl = profile.linkedinUrl || existing?.linkedinUrl || null;
-    const candidate = existing
-      ? await prisma.candidate.update({
-          where: { id: existing.id },
-          data: { name: profile.name, source: "inbound", linkedinUrl },
-        })
-      : await prisma.candidate.create({
-          data: {
-            roleId: role.id,
-            name: profile.name,
-            email: profile.email,
-            source: "inbound",
-            linkedinUrl,
-          },
-        });
 
-    await setApplyCookie(candidate.id, slug);
-    await setLinkedinPrefill(slug, profile.name, profile.email, linkedinUrl ?? "");
+    await setApplyCookie(candidate.id, invite.slug);
+    await setLinkedinPrefill(invite.slug, profile.name, candidate.email, linkedinUrl ?? "");
     await prisma.auditLog.create({
       data: {
         actor: candidate.id,
@@ -96,27 +79,16 @@ export async function GET(request: Request) {
     });
     return attachLinkedinPrefill(
       attachApplyCookie(
-        applyRedirect(
-          request,
-          slug,
-          "ok",
-          encodeLinkedinRestore({
-            slug,
-            candidateId: candidate.id,
-            name: profile.name,
-            email: profile.email,
-            linkedinUrl: linkedinUrl ?? "",
-          }),
-        ),
+        applyRedirect(request, invite.slug, token, profile.email ? "ok" : "email"),
         candidate.id,
-        slug,
+        invite.slug,
       ),
-      slug,
+      invite.slug,
       profile.name,
-      profile.email,
+      candidate.email,
       linkedinUrl ?? "",
     );
   } catch {
-    return applyRedirect(request, slug, "error");
+    return applyRedirect(request, invite.slug, token, "error");
   }
 }

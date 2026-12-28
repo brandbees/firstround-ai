@@ -59,9 +59,9 @@ export function linkedinAuthorizeUrl(state: string) {
   return `https://www.linkedin.com/oauth/v2/authorization?${params.toString()}`;
 }
 
-export async function setLinkedinState(slug: string) {
+export async function setLinkedinState(slug: string, candidateId: string) {
   const nonce = randomBytes(16).toString("hex");
-  const payload = `${slug}.${nonce}.${Date.now() + STATE_MAX_AGE * 1000}`;
+  const payload = `${slug}.${nonce}.${Date.now() + STATE_MAX_AGE * 1000}.${candidateId}`;
   const store = await cookies();
   store.set(LINKEDIN_STATE_COOKIE, encode(payload), {
     httpOnly: true,
@@ -78,10 +78,10 @@ export async function readLinkedinState(nonce: string) {
   const payload = decode(store.get(LINKEDIN_STATE_COOKIE)?.value);
   store.delete(LINKEDIN_STATE_COOKIE);
   if (!payload) return null;
-  const [slug, cookieNonce, expires] = payload.split(".");
-  if (!slug || cookieNonce !== nonce) return null;
+  const [slug, cookieNonce, expires, candidateId] = payload.split(".");
+  if (!slug || cookieNonce !== nonce || !candidateId) return null;
   if (Number(expires) < Date.now()) return null;
-  return slug;
+  return { slug, candidateId };
 }
 
 function prefillCookieOptions() {

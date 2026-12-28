@@ -91,6 +91,16 @@ export function VoiceRoom({
   }, []);
 
   useEffect(() => {
+    if (status !== "live" && status !== "connecting") return;
+    const warn = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = "";
+    };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [status]);
+
+  useEffect(() => {
     if (status !== "live") return;
     const id = window.setInterval(() => {
       if (!startedAtRef.current) return;
@@ -313,7 +323,9 @@ export function VoiceRoom({
         throw new Error(iceData.error ?? "Could not start the call");
       }
 
-      const mic = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const mic = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+      });
       if (abortRef.current) {
         mic.getTracks().forEach((track) => track.stop());
         return;
@@ -326,7 +338,10 @@ export function VoiceRoom({
 
       const audio = new Audio();
       audio.autoplay = true;
+      audio.setAttribute("playsinline", "true");
+      audio.setAttribute("webkit-playsinline", "true");
       audioRef.current = audio;
+      void audio.play().catch(() => undefined);
       pc.ontrack = (event) => {
         audio.srcObject = event.streams[0];
         const dest = mixDestRef.current;
@@ -386,7 +401,11 @@ export function VoiceRoom({
         error?: string;
       };
       if (!response.ok || !data.sdp || !data.sessionId) {
-        throw new Error(data.error ?? "Could not start the call");
+        throw new Error(
+          response.status === 409
+            ? "This call was interrupted. Reload the page to continue."
+            : (data.error ?? "Could not start the call"),
+        );
       }
 
       sessionIdRef.current = data.sessionId;
@@ -398,11 +417,13 @@ export function VoiceRoom({
       }, 15000);
     } catch (err) {
       const message =
-        err instanceof DOMException && err.name === "NotAllowedError"
+        err instanceof DOMException && (err.name === "NotAllowedError" || err.name === "PermissionDeniedError")
           ? "Microphone access was blocked. Allow the mic, then start again."
-          : err instanceof Error
-            ? err.message
-            : "Could not start the call";
+          : err instanceof DOMException && (err.name === "NotFoundError" || err.name === "NotReadableError")
+            ? "No working microphone was found. Plug one in or check the browser permission, then start again."
+            : err instanceof Error
+              ? err.message
+              : "Could not start the call";
       if (sessionIdRef.current) {
         setError(message);
         await endCall("error");
@@ -458,23 +479,16 @@ export function VoiceRoom({
     if (endingRef.current) return;
     endingRef.current = true;
     abortRef.current = true;
-    const blob = await stopRecorder();
-    stopMedia();
+    if (reason !== "error") setStatus("ended");
 
     const sessionId = sessionIdRef.current;
     if (!sessionId) {
+      stopMedia();
       setStatus(reason === "error" ? "error" : "ended");
       return;
     }
 
-    if (blob) {
-      const form = new FormData();
-      form.set("sessionId", sessionId);
-      form.set("audio", blob, `call.${blob.type.includes("mp4") ? "m4a" : "webm"}`);
-      await fetch("/api/realtime/audio", { method: "POST", body: form }).catch(() => undefined);
-    }
-
-    const response = await fetch("/api/realtime/complete", {
+    const completePromise = fetch("/api/realtime/complete", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -490,6 +504,17 @@ export function VoiceRoom({
         },
       }),
     });
+
+    const blob = await stopRecorder();
+    stopMedia();
+    if (blob) {
+      const form = new FormData();
+      form.set("sessionId", sessionId);
+      form.set("audio", blob, `call.${blob.type.includes("mp4") ? "m4a" : "webm"}`);
+      await fetch("/api/realtime/audio", { method: "POST", body: form }).catch(() => undefined);
+    }
+
+    const response = await completePromise;
     const data = (await response.json()) as { durationSec?: number; costUsd?: number };
     setResult({
       durationSec: data.durationSec ?? elapsed,

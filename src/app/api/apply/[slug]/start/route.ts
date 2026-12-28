@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { loadOpenRole } from "@/lib/apply-access";
-import { attachApplyCookie, setApplyCookie } from "@/lib/apply-cookie";
+import { loadApplyCandidate } from "@/lib/apply-access";
+import { attachApplyCookie } from "@/lib/apply-cookie";
 import { clearLinkedinPrefill } from "@/lib/linkedin-oauth";
 import { prisma } from "@/lib/prisma";
 
@@ -10,6 +10,7 @@ const bodySchema = z.object({
   email: z.string().trim().email().max(160),
   linkedinUrl: z.string().trim().max(240).optional().or(z.literal("")),
   consent: z.literal(true),
+  inviteToken: z.string().trim().max(240).optional().or(z.literal("")),
 });
 
 function cleanLinkedin(value: string | undefined) {
@@ -21,48 +22,38 @@ function cleanLinkedin(value: string | undefined) {
 
 export async function POST(request: Request, ctx: { params: Promise<{ slug: string }> }) {
   const { slug } = await ctx.params;
-  const role = await loadOpenRole(slug);
-  if (!role) {
-    return NextResponse.json({ error: "This role is not open" }, { status: 404 });
-  }
-
   const parsed = bodySchema.safeParse(await request.json().catch(() => null));
   if (!parsed.success) {
     return NextResponse.json({ error: "Name, email, and consent are required" }, { status: 400 });
   }
 
+  const loaded = await loadApplyCandidate(slug, parsed.data.inviteToken || null);
+  if (!loaded) {
+    return NextResponse.json({ error: "This role is not open" }, { status: 404 });
+  }
+  if (!loaded.candidate) {
+    return NextResponse.json({ error: "This screening is invite only" }, { status: 401 });
+  }
+
   const email = parsed.data.email.toLowerCase();
+  if (email !== loaded.candidate.email.toLowerCase()) {
+    return NextResponse.json({ error: "Use the email address from your invite" }, { status: 400 });
+  }
+
   const linkedinUrl = cleanLinkedin(parsed.data.linkedinUrl);
   if (parsed.data.linkedinUrl?.trim() && !linkedinUrl) {
     return NextResponse.json({ error: "Enter a LinkedIn profile URL, or leave it blank" }, { status: 400 });
   }
 
-  const existing = await prisma.candidate.findFirst({
-    where: { roleId: role.id, email },
+  const candidate = await prisma.candidate.update({
+    where: { id: loaded.candidate.id },
+    data: {
+      name: parsed.data.name,
+      linkedinUrl,
+      consentAt: loaded.candidate.consentAt ?? new Date(),
+    },
   });
 
-  const candidate = existing
-    ? await prisma.candidate.update({
-        where: { id: existing.id },
-        data: {
-          name: parsed.data.name,
-          linkedinUrl,
-          consentAt: existing.consentAt ?? new Date(),
-          source: "inbound",
-        },
-      })
-    : await prisma.candidate.create({
-        data: {
-          roleId: role.id,
-          name: parsed.data.name,
-          email,
-          linkedinUrl,
-          source: "inbound",
-          consentAt: new Date(),
-        },
-      });
-
-  await setApplyCookie(candidate.id, slug);
   await clearLinkedinPrefill();
   await prisma.auditLog.create({
     data: {

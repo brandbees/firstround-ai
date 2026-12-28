@@ -3,45 +3,30 @@ import {
   candidateInterviewDone,
   candidateReady,
   loadApplyCandidate,
-  loadCandidateForRole,
 } from "@/lib/apply-access";
 import { setApplyCookie } from "@/lib/apply-cookie";
-import { decodeLinkedinRestore, readLinkedinPrefill } from "@/lib/linkedin-oauth";
 import { sendDueReminders } from "@/lib/reminders";
 
 export async function GET(request: Request, ctx: { params: Promise<{ slug: string }> }) {
   const { slug } = await ctx.params;
-  const loaded = await loadApplyCandidate(slug);
+  const token = new URL(request.url).searchParams.get("t") ?? "";
+  const loaded = await loadApplyCandidate(slug, token || null);
   if (!loaded) {
     return NextResponse.json({ error: "This role is not open" }, { status: 404 });
   }
-
-  const rid = new URL(request.url).searchParams.get("rid") ?? "";
-  const restored = !loaded.candidate && rid ? decodeLinkedinRestore(rid, slug) : null;
-  const restoredCandidate = restored?.candidateId
-    ? await loadCandidateForRole(loaded.role.id, restored.candidateId)
-    : null;
-  if (restoredCandidate) {
-    await setApplyCookie(restoredCandidate.id, slug);
+  if (token && loaded.inviteInvalid) {
+    return NextResponse.json({ error: "This invite link is invalid or expired" }, { status: 401 });
   }
 
-  const candidate = loaded.candidate ?? restoredCandidate;
+  const candidate = loaded.candidate;
   if (candidate) {
+    await setApplyCookie(candidate.id, slug);
     await sendDueReminders(candidate.id).catch(() => undefined);
   }
 
   const schedule = candidate?.schedules[0] ?? null;
-  const prefill = candidate
-    ? null
-    : restored
-      ? {
-          name: restored.name,
-          email: restored.email,
-          linkedinUrl: restored.linkedinUrl,
-        }
-      : await readLinkedinPrefill(slug);
   return NextResponse.json({
-    prefill,
+    inviteRequired: !candidate,
     candidate: candidate
       ? {
           name: candidate.name,

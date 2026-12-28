@@ -58,27 +58,48 @@ export async function completeJsonWithUsage<T>(opts: {
     throw new Error("OPENAI_API_KEY is not set on the server");
   }
 
-  const upstream = await fetch("https://api.openai.com/v1/responses", {
+  const body = {
+    model: MODEL,
+    reasoning: { effort: "none" },
+    instructions: opts.instructions,
+    input: opts.input,
+    prompt_cache_key: `firstround-${opts.name}`.slice(0, 64),
+    text: {
+      format: {
+        type: "json_schema",
+        name: opts.name,
+        strict: true,
+        schema: opts.schema,
+      },
+    },
+  };
+
+  let upstream = await fetch("https://api.openai.com/v1/responses", {
     method: "POST",
     headers: {
       Authorization: `Bearer ${apiKey}`,
       "Content-Type": "application/json",
     },
-    body: JSON.stringify({
-      model: MODEL,
-      reasoning: { effort: "none" },
-      instructions: opts.instructions,
-      input: opts.input,
-      text: {
-        format: {
-          type: "json_schema",
-          name: opts.name,
-          strict: true,
-          schema: opts.schema,
-        },
-      },
-    }),
+    body: JSON.stringify(body),
   });
+
+  if (!upstream.ok && upstream.status === 400) {
+    const withoutCache = {
+      model: body.model,
+      reasoning: body.reasoning,
+      instructions: body.instructions,
+      input: body.input,
+      text: body.text,
+    };
+    upstream = await fetch("https://api.openai.com/v1/responses", {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(withoutCache),
+    });
+  }
 
   const payload = (await upstream.json().catch(() => null)) as unknown;
   if (!upstream.ok) {

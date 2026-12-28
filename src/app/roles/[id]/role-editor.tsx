@@ -2,7 +2,6 @@
 
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
-import { CopyLink } from "@/components/copy-link";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Panel } from "@/components/ui/panel";
@@ -11,6 +10,7 @@ import { Tabs } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { useToast } from "@/components/ui/toast";
 import type { InterviewQuestion, RubricCategory } from "@/lib/role-view";
+import { InvitePanel } from "./invite-panel";
 
 type RoleDraft = {
   id: string;
@@ -58,11 +58,17 @@ function asRoleTab(value: string) {
 
 export function RoleEditor({
   role,
-  applyUrl,
+  invites,
   initialTab,
 }: {
   role: RoleDraft;
-  applyUrl: string;
+  invites: {
+    id: string;
+    name: string;
+    email: string;
+    inviteUrl: string | null;
+    complete: boolean;
+  }[];
   initialTab: string;
 }) {
   const router = useRouter();
@@ -231,7 +237,6 @@ export function RoleEditor({
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-3">
-          {draft.status === "open" ? <CopyLink url={applyUrl} /> : null}
           <Button href={`/roles/${draft.id}/shortlist`} variant="secondary">
             Shortlist
           </Button>
@@ -247,10 +252,12 @@ export function RoleEditor({
       {draft.status !== "open" ? (
         <p className="mt-4 text-[18px] leading-7">
           {draft.hasPack
-            ? "Questions and scoring are ready. Open the role to share its candidate link."
+            ? "Questions and scoring are ready. Open the role to invite candidates."
             : "Review the JD, save it, then build questions and scoring for this role."}
         </p>
       ) : null}
+
+      {draft.status === "open" ? <InvitePanel roleId={draft.id} invites={invites} /> : null}
 
       <div className="mt-8">
         <Tabs tabs={ROLE_TABS} value={tab} onChange={selectTab} />

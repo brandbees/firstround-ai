@@ -41,9 +41,11 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
       if (
         path.startsWith("/login") ||
         path.startsWith("/apply") ||
+        path.startsWith("/benchmark") ||
         path.startsWith("/api/auth") ||
         path.startsWith("/api/health") ||
         path.startsWith("/api/apply") ||
+        path.startsWith("/api/benchmark") ||
         path.startsWith("/api/realtime")
       ) {
         return true;

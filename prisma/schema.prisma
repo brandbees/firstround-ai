@@ -118,6 +118,8 @@ model Candidate {
   fitScore           Int?
   source             CandidateSource @default(inbound)
   consentAt          DateTime?
+  inviteNonce        String?
+  inviteExpiresAt    DateTime?
   createdAt          DateTime        @default(now())
   sessions           InterviewSession[]
   schedules          InterviewSchedule[]

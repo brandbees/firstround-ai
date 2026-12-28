@@ -1,0 +1,43 @@
+import { after } from "next/server";
+import { prisma } from "@/lib/prisma";
+import { hangupOpenAiCall } from "@/lib/realtime-hangup";
+import { interviewWasLive, scoreInterview } from "@/lib/score";
+
+export async function settleInterruptedInterview(candidateId: string) {
+  const open = await prisma.interviewSession.findFirst({
+    where: { candidateId, status: "in_progress" },
+    include: { events: { select: { type: true } } },
+  });
+  if (!open) return null;
+
+  const live =
+    open.events.some((event) => event.type === "clock_start") || interviewWasLive(open.transcriptJson);
+  await hangupOpenAiCall(open.openaiCallId);
+  const durationSec = open.startedAt
+    ? Math.max(0, Math.round((Date.now() - open.startedAt.getTime()) / 1000))
+    : 0;
+
+  await prisma.interviewSession.update({
+    where: { id: open.id },
+    data: {
+      status: live ? "completed" : "aborted",
+      endedAt: new Date(),
+      durationSec,
+    },
+  });
+  await prisma.interviewEvent.create({
+    data: {
+      sessionId: open.id,
+      type: "refresh_settle",
+      payloadJson: { live, durationSec },
+    },
+  });
+
+  if (live) {
+    after(() => {
+      void scoreInterview(open.id).catch(() => undefined);
+    });
+  }
+
+  return live ? "completed" : "aborted";
+}

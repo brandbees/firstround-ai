@@ -4,6 +4,7 @@ import { auth } from "@/auth";
 import { interviewCapSeconds } from "@/lib/cap";
 import { interviewIceServers } from "@/lib/ice-servers";
 import { candidateReady } from "@/lib/apply-access";
+import { inviteIsActive } from "@/lib/invite";
 import { readApplySession } from "@/lib/apply-cookie";
 import { armConnectWatchdog, armInterviewCap } from "@/lib/interview-cap";
 import { prisma } from "@/lib/prisma";
@@ -28,6 +29,7 @@ function sessionConfig(instructions: string) {
       },
       output: { voice: "marin" },
     },
+    truncation: { type: "retention_ratio", retention_ratio: 0.8 },
   };
 }
 
@@ -35,7 +37,7 @@ export async function GET() {
   const apply = await readApplySession();
   const manager = await auth();
   if (!apply && !manager?.user?.id) {
-    return NextResponse.json({ error: "Start from the candidate link" }, { status: 401 });
+    return NextResponse.json({ error: "Start from the invite link" }, { status: 401 });
   }
   return NextResponse.json({ iceServers: interviewIceServers() });
 }
@@ -74,6 +76,9 @@ export async function POST(request: Request) {
     ) {
       return NextResponse.json({ error: "This application is not ready" }, { status: 401 });
     }
+    if (!inviteIsActive(candidate)) {
+      return NextResponse.json({ error: "This screening is invite only" }, { status: 401 });
+    }
     if (!candidateReady(candidate)) {
       return NextResponse.json({ error: "Upload your PDF before starting the call" }, { status: 400 });
     }
@@ -83,6 +88,13 @@ export async function POST(request: Request) {
     });
     if (finished) {
       return NextResponse.json({ error: "This screening call is already complete" }, { status: 409 });
+    }
+    const openCall = await prisma.interviewSession.findFirst({
+      where: { candidateId: candidate.id, status: "in_progress" },
+      select: { id: true },
+    });
+    if (openCall) {
+      return NextResponse.json({ error: "This screening call is already in progress" }, { status: 409 });
     }
     if (!candidate.consentAt) {
       await prisma.candidate.update({
@@ -132,7 +144,7 @@ export async function POST(request: Request) {
       capSeconds: interviewCapSeconds(),
     });
   } else {
-    return NextResponse.json({ error: "Start from the candidate link" }, { status: 401 });
+    return NextResponse.json({ error: "Start from the invite link" }, { status: 401 });
   }
 
   const interview = await prisma.interviewSession.create({
@@ -144,21 +156,34 @@ export async function POST(request: Request) {
     },
   });
 
-  const form = new FormData();
-  form.set("sdp", body.sdp);
-  form.set("session", JSON.stringify(sessionConfig(instructions)));
-
   const safetyId = createHash("sha256").update(safetySeed).digest("hex").slice(0, 32);
+  const session = sessionConfig(instructions);
+
+  async function openRealtimeCall(config: object) {
+    const form = new FormData();
+    form.set("sdp", body.sdp ?? "");
+    form.set("session", JSON.stringify(config));
+    return fetch("https://api.openai.com/v1/realtime/calls", {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${process.env.OPENAI_API_KEY}`,
+        "OpenAI-Safety-Identifier": safetyId,
+      },
+      body: form,
+    });
+  }
 
   const openaiStarted = Date.now();
-  const upstream = await fetch("https://api.openai.com/v1/realtime/calls", {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${process.env.OPENAI_API_KEY}`,
-      "OpenAI-Safety-Identifier": safetyId,
-    },
-    body: form,
-  });
+  let upstream = await openRealtimeCall(session);
+  if (!upstream.ok && upstream.status === 400) {
+    const withoutTruncation = {
+      type: session.type,
+      model: session.model,
+      instructions: session.instructions,
+      audio: session.audio,
+    };
+    upstream = await openRealtimeCall(withoutTruncation);
+  }
 
   const answer = await upstream.text();
   if (!upstream.ok) {

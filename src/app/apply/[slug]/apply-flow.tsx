@@ -43,16 +43,16 @@ function linkedinMessage(notice: string | null) {
 
 export function ApplyFlow({
   slug,
+  inviteToken,
   linkedinEnabled,
   linkedinNotice,
-  linkedinRestore,
   initialCandidate,
   initialPrefill,
 }: {
   slug: string;
+  inviteToken: string | null;
   linkedinEnabled: boolean;
   linkedinNotice: string | null;
-  linkedinRestore: string | null;
   initialCandidate: Me | null;
   initialPrefill: { name: string; email: string; linkedinUrl: string } | null;
 }) {
@@ -71,7 +71,7 @@ export function ApplyFlow({
   const [email, setEmail] = useState(seeded?.email ?? initialPrefill?.email ?? "");
   const [linkedinUrl, setLinkedinUrl] = useState(seeded?.linkedinUrl ?? initialPrefill?.linkedinUrl ?? "");
   const [linkedinSignedIn, setLinkedinSignedIn] = useState(
-    Boolean(initialPrefill) || Boolean(seeded && !seeded.hasConsent),
+    linkedinNotice === "ok" || linkedinNotice === "email",
   );
   const [consent, setConsent] = useState(Boolean(seeded?.hasConsent));
   const [file, setFile] = useState<File | null>(null);
@@ -81,8 +81,8 @@ export function ApplyFlow({
 
   useEffect(() => {
     let cancelled = false;
-    const meUrl = linkedinRestore
-      ? `/api/apply/${slug}/me?rid=${encodeURIComponent(linkedinRestore)}`
+    const meUrl = inviteToken
+      ? `/api/apply/${slug}/me?t=${encodeURIComponent(inviteToken)}`
       : `/api/apply/${slug}/me`;
     fetch(meUrl)
       .then(async (response) => {
@@ -98,7 +98,7 @@ export function ApplyFlow({
           setEmail(candidate.email);
           setLinkedinUrl(candidate.linkedinUrl ?? "");
           setConsent(candidate.hasConsent);
-          if (linkedinNotice === "ok" || linkedinNotice === "email" || !candidate.hasConsent) {
+          if (linkedinNotice === "ok" || linkedinNotice === "email") {
             setLinkedinSignedIn(true);
           }
           setStep(
@@ -122,7 +122,7 @@ export function ApplyFlow({
     return () => {
       cancelled = true;
     };
-  }, [slug, linkedinRestore]);
+  }, [slug, inviteToken]);
 
   async function saveDetails() {
     setPending(true);
@@ -130,7 +130,7 @@ export function ApplyFlow({
     const response = await fetch(`/api/apply/${slug}/start`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ name, email, linkedinUrl, consent: true }),
+      body: JSON.stringify({ name, email, linkedinUrl, consent: true, inviteToken: inviteToken ?? "" }),
     });
     const body = (await response.json().catch(() => null)) as { error?: string } | null;
     setPending(false);
@@ -241,7 +241,11 @@ export function ApplyFlow({
             </p>
           ) : (
             <a
-              href={`/api/apply/${slug}/linkedin`}
+              href={
+                inviteToken
+                  ? `/api/apply/${slug}/linkedin?t=${encodeURIComponent(inviteToken)}`
+                  : `/api/apply/${slug}/linkedin`
+              }
               className="inline-flex h-12 w-full cursor-pointer items-center justify-center rounded-lg border border-border bg-surface px-5 text-[18px] font-medium leading-7 text-text hover:bg-bg"
             >
               Sign in with LinkedIn
@@ -249,7 +253,7 @@ export function ApplyFlow({
           )}
           {!linkedinEnabled && !linkedinSignedIn ? (
             <p className="text-[16px] leading-6 text-secondary">
-              LinkedIn sign-in needs app keys on the server. You can still continue with name and email.
+              LinkedIn sign-in needs app keys on the server. Confirm the invited details, then continue.
             </p>
           ) : null}
           <label className="flex flex-col gap-2 text-[18px] font-medium leading-7">
@@ -261,7 +265,7 @@ export function ApplyFlow({
             <Input
               type="email"
               value={email}
-              onChange={(event) => setEmail(event.target.value)}
+              readOnly
               required
               autoComplete="email"
             />
@@ -354,7 +358,14 @@ export function ApplyFlow({
               </p>
             ) : null}
             {error ? <p className="text-[18px] leading-7 text-danger">{error}</p> : null}
-            <Button href={`/apply/${slug}/live`} className="w-full">
+            <Button
+              href={
+                inviteToken
+                  ? `/apply/${slug}/live?t=${encodeURIComponent(inviteToken)}`
+                  : `/apply/${slug}/live`
+              }
+              className="w-full"
+            >
               Start now
             </Button>
             <Button type="button" variant="secondary" className="w-full" onClick={() => setStep("schedule")}>

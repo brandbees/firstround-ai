@@ -80,6 +80,16 @@ export function candidateSpoke(transcript: unknown) {
   return Boolean(candidateText(asLines(transcript)));
 }
 
+export function interviewerSpoke(transcript: unknown) {
+  return asLines(transcript).some(
+    (line) => line.role === "interviewer" && Boolean(englishCaption(String(line.text ?? ""))),
+  );
+}
+
+export function interviewWasLive(transcript: unknown) {
+  return candidateSpoke(transcript) || interviewerSpoke(transcript);
+}
+
 function candidateText(lines: TranscriptLine[]) {
   return lines
     .filter((line) => line.role === "candidate")

@@ -2,6 +2,7 @@ import { auth } from "@/auth";
 import { AppShell } from "@/components/app-shell";
 import { Button } from "@/components/ui/button";
 import { loadDesk, parseDeskFilters } from "@/lib/desk-query";
+import { sendDueReminders } from "@/lib/reminders";
 import { DeskBoard } from "./desk-board";
 
 function firstParam(value: string | string[] | undefined) {
@@ -15,6 +16,9 @@ export default async function DeskPage({
 }) {
   const session = await auth();
   const raw = await searchParams;
+  if (session?.user?.id) {
+    await sendDueReminders().catch(() => undefined);
+  }
   const filters = parseDeskFilters({
     q: firstParam(raw.q),
     status: firstParam(raw.status),
@@ -46,7 +50,7 @@ export default async function DeskPage({
               Desk
             </h1>
             <p className="mt-3 text-[18px] leading-7 text-text">
-              Roles, candidate links, and finished first-round screens.
+              Roles, candidate invites, and finished first-round screens.
             </p>
           </div>
           <Button href="/roles/new">New role</Button>

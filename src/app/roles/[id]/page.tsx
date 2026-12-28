@@ -1,6 +1,7 @@
 import { notFound } from "next/navigation";
 import { auth } from "@/auth";
 import { AppShell } from "@/components/app-shell";
+import { encodeInviteToken, inviteIsActive, inviteUrl } from "@/lib/invite";
 import { prisma } from "@/lib/prisma";
 import {
   asStringList,
@@ -37,12 +38,40 @@ export default async function RolePage({
 
   const script = interviewScriptFrom(role.idealProfile?.interviewScriptJson);
   const jd = jdFrom(role.idealProfile?.jdJson);
-  const applyUrl = `${process.env.APP_URL ?? "http://localhost:3000"}/apply/${role.slug}`;
+  const candidates = await prisma.candidate.findMany({
+    where: { roleId: role.id, source: { not: "poc" } },
+    orderBy: { createdAt: "desc" },
+    include: {
+      sessions: {
+        where: { status: { in: ["completed", "expired"] } },
+        select: { id: true },
+        take: 1,
+      },
+    },
+  });
+  const invites = candidates.map((candidate) => {
+    const token =
+      inviteIsActive(candidate) && candidate.inviteNonce
+        ? encodeInviteToken({
+            id: candidate.id,
+            inviteNonce: candidate.inviteNonce,
+            inviteExpiresAt: candidate.inviteExpiresAt,
+            role: { slug: role.slug },
+          })
+        : null;
+    return {
+      id: candidate.id,
+      name: candidate.name,
+      email: candidate.email,
+      inviteUrl: token ? inviteUrl(role.slug, token) : null,
+      complete: candidate.sessions.length > 0,
+    };
+  });
 
   return (
     <AppShell email={session.user.email}>
       <RoleEditor
-        applyUrl={applyUrl}
+        invites={invites}
         initialTab={firstParam(raw.tab)}
         role={{
           id: role.id,

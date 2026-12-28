@@ -1,5 +1,6 @@
 import { prisma } from "@/lib/prisma";
-import { applyUrl, sendMail } from "@/lib/mail";
+import { encodeInviteToken, inviteUrl } from "@/lib/invite";
+import { sendMail } from "@/lib/mail";
 
 const WINDOW_MS = 60 * 60 * 1000;
 
@@ -26,6 +27,13 @@ export async function sendDueReminders(candidateId?: string) {
       dateStyle: "medium",
       timeStyle: "short",
     });
+    const token = encodeInviteToken({
+      id: row.candidate.id,
+      inviteNonce: row.candidate.inviteNonce,
+      inviteExpiresAt: row.candidate.inviteExpiresAt,
+      role: { slug: row.candidate.role.slug },
+    });
+    if (!token) continue;
     const mailed = await sendMail({
       to: row.candidate.email,
       subject: `Reminder: ${row.candidate.role.title} screening call`,
@@ -33,7 +41,7 @@ export async function sendDueReminders(candidateId?: string) {
         `Hello ${row.candidate.name},`,
         "",
         `This is a reminder that your FirstRound AI screening call for ${row.candidate.role.title} is booked for ${when} (${row.timezone}).`,
-        `Open this link when you are ready: ${applyUrl(row.candidate.role.slug)}`,
+        `Open this link when you are ready: ${inviteUrl(row.candidate.role.slug, token)}`,
         "",
         "The call needs a quiet room and a working microphone.",
       ].join("\n"),

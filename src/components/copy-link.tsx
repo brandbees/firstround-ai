@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 
-export function CopyLink({ url }: { url: string }) {
+export function CopyLink({ url, label = "Copy invite link" }: { url: string; label?: string }) {
   const [copied, setCopied] = useState(false);
 
   return (
@@ -32,7 +32,7 @@ export function CopyLink({ url }: { url: string }) {
         window.setTimeout(() => setCopied(false), 2000);
       }}
     >
-      {copied ? "Link copied" : "Copy apply link"}
+      {copied ? "Link copied" : label}
     </Button>
   );
 }

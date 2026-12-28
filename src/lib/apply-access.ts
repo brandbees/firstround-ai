@@ -1,6 +1,16 @@
 import { prisma } from "@/lib/prisma";
 import { readApplySession } from "@/lib/apply-cookie";
+import { decodeInviteToken, inviteIsActive } from "@/lib/invite";
 import { SEED_ROLE_SLUG } from "@/lib/seed-role";
+
+const candidateInclude = {
+  schedules: { orderBy: { scheduledAt: "desc" as const }, take: 1 },
+  sessions: {
+    where: { status: { in: ["completed" as const, "expired" as const] } },
+    orderBy: { endedAt: "desc" as const },
+    take: 1,
+  },
+};
 
 export async function loadOpenRole(slug: string) {
   if (!slug || slug === SEED_ROLE_SLUG) return null;
@@ -12,38 +22,49 @@ export async function loadOpenRole(slug: string) {
   return role;
 }
 
-export async function loadApplyCandidate(slug: string) {
+async function candidateFromInvite(roleId: string, slug: string, token: string) {
+  const parsed = decodeInviteToken(token, slug);
+  if (!parsed) return null;
+  const candidate = await prisma.candidate.findFirst({
+    where: { id: parsed.candidateId, roleId },
+    include: candidateInclude,
+  });
+  if (!candidate || candidate.inviteNonce !== parsed.nonce || !inviteIsActive(candidate)) {
+    return null;
+  }
+  return candidate;
+}
+
+export async function loadApplyCandidate(slug: string, inviteToken?: string | null) {
   const role = await loadOpenRole(slug);
   if (!role) return null;
+
+  const token = inviteToken?.trim() || "";
+  if (token) {
+    const invited = await candidateFromInvite(role.id, slug, token);
+    return { role, candidate: invited, inviteInvalid: !invited };
+  }
+
   const session = await readApplySession(slug);
-  if (!session) return { role, candidate: null };
+  if (!session) return { role, candidate: null, inviteInvalid: false };
   const candidate = await prisma.candidate.findFirst({
     where: { id: session.candidateId, roleId: role.id },
-    include: {
-      schedules: { orderBy: { scheduledAt: "desc" }, take: 1 },
-      sessions: {
-        where: { status: { in: ["completed", "expired"] } },
-        orderBy: { endedAt: "desc" },
-        take: 1,
-      },
-    },
+    include: candidateInclude,
   });
-  return { role, candidate };
+  if (!candidate || !inviteIsActive(candidate)) {
+    return { role, candidate: null, inviteInvalid: false };
+  }
+  return { role, candidate, inviteInvalid: false };
 }
 
 export async function loadCandidateForRole(roleId: string, candidateId: string) {
   if (!candidateId) return null;
-  return prisma.candidate.findFirst({
+  const candidate = await prisma.candidate.findFirst({
     where: { id: candidateId, roleId },
-    include: {
-      schedules: { orderBy: { scheduledAt: "desc" }, take: 1 },
-      sessions: {
-        where: { status: { in: ["completed", "expired"] } },
-        orderBy: { endedAt: "desc" },
-        take: 1,
-      },
-    },
+    include: candidateInclude,
   });
+  if (!candidate || !inviteIsActive(candidate)) return null;
+  return candidate;
 }
 
 export function candidateReady(candidate: {

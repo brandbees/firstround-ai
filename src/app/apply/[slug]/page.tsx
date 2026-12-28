@@ -1,4 +1,4 @@
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import { PoweredBy } from "@/components/powered-by";
 import { Wordmark } from "@/components/wordmark";
 import { Panel } from "@/components/ui/panel";
@@ -7,9 +7,10 @@ import {
   candidateInterviewDone,
   candidateReady,
   loadApplyCandidate,
-  loadCandidateForRole,
 } from "@/lib/apply-access";
-import { decodeLinkedinRestore, linkedinConfigured, readLinkedinPrefill } from "@/lib/linkedin-oauth";
+import { encodeInviteToken, inviteLivePath } from "@/lib/invite";
+import { prisma } from "@/lib/prisma";
+import { linkedinConfigured, readLinkedinPrefill } from "@/lib/linkedin-oauth";
 import { interviewCapLabel } from "@/lib/cap";
 import { ApplyComplete } from "./apply-complete";
 import { ApplyFlow } from "./apply-flow";
@@ -55,6 +56,10 @@ function callSteps(capLabel: string) {
   ];
 }
 
+function firstParam(value: string | string[] | undefined) {
+  return Array.isArray(value) ? value[0] ?? "" : value ?? "";
+}
+
 function ApplyHeader() {
   return (
     <header className="border-b border-border bg-surface">
@@ -71,33 +76,65 @@ export default async function ApplyPage({
   searchParams,
 }: {
   params: Promise<{ slug: string }>;
-  searchParams: Promise<{ linkedin?: string; rid?: string }>;
+  searchParams: Promise<{ linkedin?: string; rid?: string; t?: string | string[] }>;
 }) {
   const { slug } = await params;
-  const { linkedin, rid } = await searchParams;
-  const loaded = await loadApplyCandidate(slug);
+  const raw = await searchParams;
+  const linkedin = firstParam(raw.linkedin);
+  const token = firstParam(raw.t);
+  const loaded = await loadApplyCandidate(slug, token || null);
 
   if (!loaded) {
     notFound();
   }
 
   const { role } = loaded;
-  const restored = !loaded.candidate && rid ? decodeLinkedinRestore(rid, slug) : null;
-  const candidate =
-    loaded.candidate ??
-    (restored?.candidateId ? await loadCandidateForRole(role.id, restored.candidateId) : null);
-  const prefill = candidate
-    ? null
-    : restored
-      ? {
-          name: restored.name,
-          email: restored.email,
-          linkedinUrl: restored.linkedinUrl,
-        }
-      : await readLinkedinPrefill(slug);
+  const candidate = loaded.candidate;
+  const inviteToken =
+    token ||
+    (candidate
+      ? encodeInviteToken({
+          id: candidate.id,
+          inviteNonce: candidate.inviteNonce,
+          inviteExpiresAt: candidate.inviteExpiresAt,
+          role: { slug },
+        })
+      : null);
+  const prefill = candidate ? await readLinkedinPrefill(slug) : null;
   const schedule = candidate?.schedules[0] ?? null;
   const locationLine = `${workModeLabel(role.workMode)} · ${role.location}`;
   const capLabel = interviewCapLabel();
+
+  if (!candidate) {
+    return (
+      <div className="min-h-screen bg-bg text-text">
+        <ApplyHeader />
+        <main className="mx-auto w-full px-4 py-8 md:px-8 md:py-12">
+          <h1 className="text-[36px] font-semibold leading-[44px] md:text-[44px] md:leading-[52px]">
+            {role.title}
+          </h1>
+          <p className="mt-3 text-[18px] leading-7 text-secondary">{locationLine}</p>
+          <Panel className="mt-8 p-6 md:p-8">
+            <h2 className="text-[24px] font-semibold leading-8">Invite required</h2>
+            <p className="mt-3 text-[18px] leading-7 text-text">
+              {loaded.inviteInvalid
+                ? "This invite link is invalid or expired. Ask the hiring team for a new link."
+                : "This screening is invite only. Open the personal link from your invitation."}
+            </p>
+          </Panel>
+        </main>
+        <PoweredBy />
+      </div>
+    );
+  }
+
+  const openCall = await prisma.interviewSession.findFirst({
+    where: { candidateId: candidate.id, status: "in_progress" },
+    select: { id: true },
+  });
+  if (openCall) {
+    redirect(inviteLivePath(slug, inviteToken));
+  }
 
   if (candidateInterviewDone(candidate) && candidate) {
     return (
@@ -131,7 +168,7 @@ export default async function ApplyPage({
               <h2 className="text-[24px] font-semibold leading-8">Before you start</h2>
               <p className="mt-3 text-[18px] leading-7 text-secondary">
                 This is a first screen for the role, not a full interview. Sit somewhere quiet, and keep
-                this tab open on a laptop with a working microphone.
+                this tab open on a laptop or phone with a working microphone.
               </p>
               <ul className="mt-6 flex flex-col">
                 {notes.map((note, index) => (
@@ -165,29 +202,37 @@ export default async function ApplyPage({
             <Panel className="p-6 lg:sticky lg:top-8">
               <ApplyFlow
                 slug={slug}
+                inviteToken={inviteToken}
                 linkedinEnabled={linkedinConfigured()}
-                linkedinNotice={linkedin ?? null}
-                linkedinRestore={rid ?? null}
-                initialCandidate={
-                  candidate
+                linkedinNotice={linkedin || null}
+                initialCandidate={{
+                  name: candidate.name,
+                  email: candidate.email,
+                  linkedinUrl: candidate.linkedinUrl,
+                  hasConsent: Boolean(candidate.consentAt),
+                  hasCv: Boolean(candidate.cvFileUrl),
+                  ready: candidateReady(candidate),
+                  completed: candidateInterviewDone(candidate),
+                  schedule: schedule
                     ? {
+                        scheduledAt: schedule.scheduledAt.toISOString(),
+                        timezone: schedule.timezone,
+                      }
+                    : null,
+                }}
+                initialPrefill={
+                  prefill
+                    ? {
+                        name: prefill.name,
+                        email: candidate.email,
+                        linkedinUrl: prefill.linkedinUrl,
+                      }
+                    : {
                         name: candidate.name,
                         email: candidate.email,
-                        linkedinUrl: candidate.linkedinUrl,
-                        hasConsent: Boolean(candidate.consentAt),
-                        hasCv: Boolean(candidate.cvFileUrl),
-                        ready: candidateReady(candidate),
-                        completed: candidateInterviewDone(candidate),
-                        schedule: schedule
-                          ? {
-                              scheduledAt: schedule.scheduledAt.toISOString(),
-                              timezone: schedule.timezone,
-                            }
-                          : null,
+                        linkedinUrl: candidate.linkedinUrl ?? "",
                       }
-                    : null
                 }
-                initialPrefill={prefill}
               />
             </Panel>
           </div>

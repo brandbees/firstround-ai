@@ -15,6 +15,11 @@ export default function LoginPage() {
             <LoginForm />
           </div>
           <p className="mt-5 text-center text-[16px] leading-6 text-secondary">Hiring desk</p>
+          <p className="mt-2 text-center text-[16px] leading-6 text-secondary">
+            <a href="/benchmark" className="underline decoration-border underline-offset-4 hover:text-text">
+              Role pay estimate
+            </a>
+          </p>
         </div>
       </main>
     </ToastProvider>

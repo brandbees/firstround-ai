@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { candidateReady, loadApplyCandidate } from "@/lib/apply-access";
-import { applyUrl, sendMail } from "@/lib/mail";
+import { encodeInviteToken, inviteUrl } from "@/lib/invite";
+import { sendMail } from "@/lib/mail";
 import { prisma } from "@/lib/prisma";
 
 const bodySchema = z.object({
@@ -61,6 +62,12 @@ export async function POST(request: Request, ctx: { params: Promise<{ slug: stri
     timeStyle: "short",
   });
 
+  const token = encodeInviteToken({
+    id: loaded.candidate.id,
+    inviteNonce: loaded.candidate.inviteNonce,
+    inviteExpiresAt: loaded.candidate.inviteExpiresAt,
+    role: { slug },
+  });
   await sendMail({
     to: loaded.candidate.email,
     subject: `Booked: ${loaded.role.title} screening call`,
@@ -68,7 +75,9 @@ export async function POST(request: Request, ctx: { params: Promise<{ slug: stri
       `Hello ${loaded.candidate.name},`,
       "",
       `Your FirstRound AI screening call for ${loaded.role.title} is booked for ${when} (${parsed.data.timezone}).`,
-      `Open this link at that time: ${applyUrl(slug)}`,
+      token
+        ? `Open this link at that time: ${inviteUrl(slug, token)}`
+        : "Open the invite link from your email when you are ready.",
       "",
       "You can also start earlier from the same link if you are ready.",
     ].join("\n"),

@@ -42,3 +42,7 @@ export function applyUrl(slug: string) {
   const base = (process.env.APP_URL ?? "http://localhost:3000").replace(/\/$/, "");
   return `${base}/apply/${slug}`;
 }
+
+export function applyInviteUrl(slug: string, token: string) {
+  return `${applyUrl(slug)}?t=${encodeURIComponent(token)}`;
+}

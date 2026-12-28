@@ -1,11 +1,11 @@
-import { NextResponse } from "next/server";
+import { after, NextResponse } from "next/server";
 import { canAccessInterview } from "@/lib/interview-access";
 import { prisma } from "@/lib/prisma";
 import { interviewCapSeconds } from "@/lib/cap";
 import { costUsd, emptyUsage, type UsageTotals } from "@/lib/cost";
 import { englishTranscript } from "@/lib/english-caption";
 import { hangupOpenAiCall } from "@/lib/realtime-hangup";
-import { candidateSpoke, scoreInterview } from "@/lib/score";
+import { interviewWasLive, scoreInterview } from "@/lib/score";
 
 const MODEL = "gpt-realtime-2.1-mini";
 
@@ -37,8 +37,6 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Interview session not found" }, { status: 404 });
   }
 
-  await hangupOpenAiCall(interview.openaiCallId);
-
   const alreadyDone =
     interview.status === "completed" || interview.status === "expired" || interview.status === "aborted";
   const endedAt = interview.endedAt ?? new Date();
@@ -54,10 +52,14 @@ export async function POST(request: Request) {
   const transcript = englishTranscript(
     Array.isArray(body.transcript) ? (body.transcript as { role?: string; text?: string }[]) : [],
   );
-  const spoke = candidateSpoke(transcript);
+  const clockStarted = await prisma.interviewEvent.findFirst({
+    where: { sessionId: interview.id, type: "clock_start" },
+    select: { id: true },
+  });
+  const live = interviewWasLive(transcript) || Boolean(clockStarted);
   const status = alreadyDone
     ? interview.status
-    : body.endedReason === "error" || !spoke
+    : body.endedReason === "error" || !live
       ? "aborted"
       : overCap || body.endedReason === "cap"
         ? "expired"
@@ -82,6 +84,8 @@ export async function POST(request: Request) {
       });
     }
   }
+
+  await hangupOpenAiCall(interview.openaiCallId);
 
   await prisma.interviewCost.upsert({
     where: { interviewSessionId: interview.id },
@@ -135,31 +139,18 @@ export async function POST(request: Request) {
     });
   }
 
-  let score: { totalScore: number; apiCostUsd: number; scoringCostUsd: number } | null = null;
-  if (status === "completed" || status === "expired") {
-    try {
-      const scored = await scoreInterview(interview.id);
-      score = {
-        totalScore: scored.totalScore,
-        apiCostUsd: scored.apiCostUsd,
-        scoringCostUsd: scored.scoringCostUsd,
-      };
-    } catch {
-      score = null;
-    }
+  if ((status === "completed" || status === "expired") && !alreadyDone) {
+    after(() => {
+      void scoreInterview(interview.id).catch(() => undefined);
+    });
   }
-
-  const saved = await prisma.interviewScore.findUnique({
-    where: { sessionId: interview.id },
-    select: { apiCostUsd: true, totalScore: true },
-  });
 
   return NextResponse.json({
     ok: true,
     durationSec: storedDuration,
     costUsd: usd,
-    totalCostUsd: saved?.apiCostUsd != null ? Number(saved.apiCostUsd) : usd,
+    totalCostUsd: usd,
     status,
-    scored: Boolean(score?.totalScore != null || saved?.totalScore != null),
+    scored: false,
   });
 }

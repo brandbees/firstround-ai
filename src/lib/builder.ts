@@ -261,6 +261,113 @@ export async function buildRolePack(sentence: string, answers: z.infer<typeof an
   return pack;
 }
 
+export const payEstimateRequestSchema = z.object({
+  sentence: z.string().trim().min(8).max(240),
+});
+
+const payEstimateModelSchema = z.object({
+  title: z.string().min(1).max(160),
+  workMode: z.enum(["remote", "onsite", "hybrid"]),
+  location: z.string().min(1).max(120),
+  currency: z.string().min(3).max(8),
+  market: z.string().min(1).max(120),
+  baseMin: z.number().int().min(0),
+  baseMax: z.number().int().min(0),
+  commissionNotes: z.string().min(1).max(600),
+  perks: z.array(z.string().min(1).max(200)).min(1).max(8),
+  sources: z.array(z.string().min(1).max(240)).min(1).max(4),
+});
+
+export type PayEstimate = z.infer<typeof payEstimateModelSchema> & {
+  label: "AI estimate";
+  isEstimate: true;
+};
+
+const PAY_ESTIMATE_SCHEMA = {
+  type: "object",
+  additionalProperties: false,
+  required: [
+    "title",
+    "workMode",
+    "location",
+    "currency",
+    "market",
+    "baseMin",
+    "baseMax",
+    "commissionNotes",
+    "perks",
+    "sources",
+  ],
+  properties: {
+    title: { type: "string", minLength: 3, maxLength: 160 },
+    workMode: { type: "string", enum: ["remote", "onsite", "hybrid"] },
+    location: { type: "string", minLength: 2, maxLength: 120 },
+    currency: { type: "string", minLength: 3, maxLength: 8 },
+    market: { type: "string", minLength: 2, maxLength: 120 },
+    baseMin: { type: "integer", minimum: 0 },
+    baseMax: { type: "integer", minimum: 0 },
+    commissionNotes: { type: "string", minLength: 8, maxLength: 600 },
+    perks: {
+      type: "array",
+      minItems: 1,
+      maxItems: 8,
+      items: { type: "string", minLength: 2, maxLength: 200 },
+    },
+    sources: {
+      type: "array",
+      minItems: 1,
+      maxItems: 4,
+      items: { type: "string", minLength: 4, maxLength: 240 },
+    },
+  },
+};
+
+export async function buildPayEstimate(sentence: string): Promise<PayEstimate> {
+  const raw = await completeJson<unknown>({
+    name: "public_pay_estimate",
+    schema: PAY_ESTIMATE_SCHEMA,
+    instructions: [
+      "Estimate monthly pay for the role in the sentence.",
+      "Name currency, market, and work mode. Use whole monthly base numbers.",
+      "If Pakistan is implied, prefer PKR unless the sentence says otherwise.",
+      "Salary, commission, and perks are an AI estimate only.",
+      "Do not invent licensed market data. sources should say AI estimate.",
+      "Do not create a job description or interview script.",
+    ].join(" "),
+    input: `Role sentence: ${sentence}`,
+  });
+
+  const parsed = payEstimateModelSchema.parse({
+    ...(typeof raw === "object" && raw ? raw : {}),
+    title: clip((raw as { title?: unknown }).title, 160),
+    location: clipWords((raw as { location?: unknown }).location, 120),
+    market: clip((raw as { market?: unknown }).market, 120),
+    currency:
+      typeof (raw as { currency?: unknown }).currency === "string"
+        ? clip((raw as { currency?: unknown }).currency, 8)
+        : inferPayCurrency(
+            String((raw as { location?: unknown }).location ?? ""),
+            String((raw as { market?: unknown }).market ?? ""),
+          ),
+    commissionNotes: clip((raw as { commissionNotes?: unknown }).commissionNotes, 600),
+    perks: clipList((raw as { perks?: unknown }).perks, 200),
+    sources: clipList((raw as { sources?: unknown }).sources, 240),
+  });
+
+  if (parsed.baseMax < parsed.baseMin) {
+    const swap = parsed.baseMin;
+    parsed.baseMin = parsed.baseMax;
+    parsed.baseMax = swap;
+  }
+
+  return {
+    ...parsed,
+    currency: parsed.currency || inferPayCurrency(parsed.location, parsed.market),
+    label: "AI estimate",
+    isEstimate: true,
+  };
+}
+
 function clip(value: unknown, max: number) {
   return typeof value === "string" ? value.trim().slice(0, max) : value;
 }
