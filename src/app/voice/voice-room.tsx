@@ -70,6 +70,8 @@ export function VoiceRoom({
   const connectTimerRef = useRef<number | null>(null);
   const dropTimerRef = useRef<number | null>(null);
   const speechWaitTimerRef = useRef<number | null>(null);
+  const persistTimerRef = useRef<number | null>(null);
+  const persistTickRef = useRef<number | null>(null);
 
   const remaining = Math.max(capSeconds - elapsed, 0);
   const liveCost = useMemo(() => costUsd("gpt-realtime-2.1-mini", usageRef.current), [lines, elapsed]);
@@ -93,11 +95,28 @@ export function VoiceRoom({
   useEffect(() => {
     if (status !== "live" && status !== "connecting") return;
     const warn = (event: BeforeUnloadEvent) => {
+      flushLiveProgress();
       event.preventDefault();
       event.returnValue = "";
     };
+    const onHide = () => flushLiveProgress();
+    const onVisibility = () => {
+      if (document.visibilityState === "hidden") flushLiveProgress();
+    };
+    persistTickRef.current = window.setInterval(() => {
+      void persistProgress();
+      void uploadAudioSnapshot();
+    }, 4000);
     window.addEventListener("beforeunload", warn);
-    return () => window.removeEventListener("beforeunload", warn);
+    window.addEventListener("pagehide", onHide);
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      if (persistTickRef.current) window.clearInterval(persistTickRef.current);
+      persistTickRef.current = null;
+      window.removeEventListener("beforeunload", warn);
+      window.removeEventListener("pagehide", onHide);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
   }, [status]);
 
   useEffect(() => {
@@ -134,6 +153,7 @@ export function VoiceRoom({
     setLines(next);
     draftRef.current = null;
     setDraft(null);
+    schedulePersist();
   }
 
   function setLiveDraft(role: Line["role"], text: string) {
@@ -209,13 +229,86 @@ export function VoiceRoom({
     });
   }
 
+  function transcriptForSave() {
+    const draft = draftRef.current;
+    if (!draft?.text) return linesRef.current;
+    return [...linesRef.current, { ...draft, at: lineStamp() }];
+  }
+
+  function schedulePersist() {
+    if (persistTimerRef.current) window.clearTimeout(persistTimerRef.current);
+    persistTimerRef.current = window.setTimeout(() => {
+      persistTimerRef.current = null;
+      void persistProgress();
+    }, 400);
+  }
+
+  async function persistProgress(keepalive = false) {
+    const sessionId = sessionIdRef.current;
+    if (!sessionId || endingRef.current) return;
+    const transcript = transcriptForSave();
+    if (!transcript.length && !clockStartedRef.current) return;
+    await fetch("/api/realtime/progress", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        sessionId,
+        transcript,
+        usage: usageRef.current,
+      }),
+      keepalive,
+    }).catch(() => undefined);
+  }
+
+  function persistBeacon() {
+    const sessionId = sessionIdRef.current;
+    if (!sessionId || endingRef.current) return;
+    const payload = JSON.stringify({
+      sessionId,
+      transcript: transcriptForSave(),
+      usage: usageRef.current,
+    });
+    const sent = navigator.sendBeacon?.(
+      "/api/realtime/progress",
+      new Blob([payload], { type: "application/json" }),
+    );
+    if (!sent) void persistProgress(true);
+  }
+
+  async function uploadAudioSnapshot(keepalive = false) {
+    const sessionId = sessionIdRef.current;
+    const recorder = recorderRef.current;
+    if (!sessionId || endingRef.current || !recorder || recorder.state === "inactive") return;
+    if (recorder.state === "recording") recorder.requestData();
+    await new Promise((resolve) => window.setTimeout(resolve, 80));
+    if (!chunksRef.current.length) return;
+    const type = recorder.mimeType || "audio/webm";
+    const blob = new Blob(chunksRef.current, { type });
+    if (!blob.size) return;
+    const form = new FormData();
+    form.set("sessionId", sessionId);
+    form.set("audio", blob, `call.${type.includes("mp4") ? "m4a" : "webm"}`);
+    await fetch("/api/realtime/audio", { method: "POST", body: form, keepalive }).catch(() => undefined);
+  }
+
+  function flushLiveProgress() {
+    if (persistTimerRef.current) window.clearTimeout(persistTimerRef.current);
+    persistTimerRef.current = null;
+    persistBeacon();
+    void uploadAudioSnapshot(true);
+  }
+
   function clearConnectTimers() {
     if (connectTimerRef.current) window.clearTimeout(connectTimerRef.current);
     if (dropTimerRef.current) window.clearTimeout(dropTimerRef.current);
     if (speechWaitTimerRef.current) window.clearTimeout(speechWaitTimerRef.current);
+    if (persistTimerRef.current) window.clearTimeout(persistTimerRef.current);
+    if (persistTickRef.current) window.clearInterval(persistTickRef.current);
     connectTimerRef.current = null;
     dropTimerRef.current = null;
     speechWaitTimerRef.current = null;
+    persistTimerRef.current = null;
+    persistTickRef.current = null;
   }
 
   function stopMedia() {
@@ -479,6 +572,8 @@ export function VoiceRoom({
     if (endingRef.current) return;
     endingRef.current = true;
     abortRef.current = true;
+    if (persistTimerRef.current) window.clearTimeout(persistTimerRef.current);
+    persistTimerRef.current = null;
     if (reason !== "error") setStatus("ended");
 
     const sessionId = sessionIdRef.current;

@@ -5,6 +5,7 @@ import { interviewCapSeconds } from "@/lib/cap";
 import { costUsd, emptyUsage, type UsageTotals } from "@/lib/cost";
 import { englishTranscript } from "@/lib/english-caption";
 import { hangupOpenAiCall } from "@/lib/realtime-hangup";
+import { rescoreIfSpeechArrived, saveInterviewTranscript } from "@/lib/interview-progress";
 import { interviewWasLive, scoreInterview } from "@/lib/score";
 
 const MODEL = "gpt-realtime-2.1-mini";
@@ -76,13 +77,8 @@ export async function POST(request: Request) {
       },
     });
   } else if (transcript.length) {
-    const current = Array.isArray(interview.transcriptJson) ? interview.transcriptJson : [];
-    if (transcript.length >= current.length) {
-      await prisma.interviewSession.update({
-        where: { id: interview.id },
-        data: { transcriptJson: transcript },
-      });
-    }
+    await saveInterviewTranscript(interview.id, transcript);
+    await rescoreIfSpeechArrived(interview.id);
   }
 
   await hangupOpenAiCall(interview.openaiCallId);

@@ -10,12 +10,17 @@ export async function settleInterruptedInterview(candidateId: string) {
   });
   if (!open) return null;
 
-  const live =
-    open.events.some((event) => event.type === "clock_start") || interviewWasLive(open.transcriptJson);
   await hangupOpenAiCall(open.openaiCallId);
-  const durationSec = open.startedAt
-    ? Math.max(0, Math.round((Date.now() - open.startedAt.getTime()) / 1000))
-    : 0;
+  await new Promise((resolve) => setTimeout(resolve, 700));
+  const latest = await prisma.interviewSession.findUnique({
+    where: { id: open.id },
+    include: { events: { select: { type: true } } },
+  });
+  const live =
+    Boolean(latest?.events.some((event) => event.type === "clock_start")) ||
+    interviewWasLive(latest?.transcriptJson ?? open.transcriptJson);
+  const startedAt = latest?.startedAt ?? open.startedAt;
+  const durationSec = startedAt ? Math.max(0, Math.round((Date.now() - startedAt.getTime()) / 1000)) : 0;
 
   await prisma.interviewSession.update({
     where: { id: open.id },

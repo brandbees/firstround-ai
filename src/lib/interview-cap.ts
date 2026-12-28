@@ -53,7 +53,12 @@ export async function expireInterviewIfLive(sessionId: string) {
   if (durationSec < capSeconds) return;
 
   await hangupOpenAiCall(interview.openaiCallId);
-  const live = interviewWasLive(interview.transcriptJson) || interview.events.length > 0;
+  const latest = await prisma.interviewSession.findUnique({
+    where: { id: sessionId },
+    include: { cost: true, events: { where: { type: "clock_start" }, take: 1 } },
+  });
+  if (!latest || latest.status !== "in_progress") return;
+  const live = interviewWasLive(latest.transcriptJson) || latest.events.length > 0;
   await prisma.interviewSession.update({
     where: { id: sessionId },
     data: {
@@ -63,7 +68,7 @@ export async function expireInterviewIfLive(sessionId: string) {
     },
   });
 
-  if (!interview.cost) {
+  if (!latest.cost) {
     await prisma.interviewCost.create({
       data: {
         interviewSessionId: sessionId,
