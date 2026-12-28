@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { appUrl } from "@/lib/app-url";
 import { loadCandidateForRole, loadOpenRole } from "@/lib/apply-access";
 import { attachApplyCookie, setApplyCookie } from "@/lib/apply-cookie";
 import { encodeInviteToken, invitePath } from "@/lib/invite";
@@ -11,8 +12,8 @@ import {
 } from "@/lib/linkedin-oauth";
 import { prisma } from "@/lib/prisma";
 
-function applyRedirect(request: Request, slug: string, token: string | null, linkedin?: string) {
-  const url = new URL(invitePath(slug, token), request.url);
+function applyRedirect(slug: string, token: string | null, linkedin?: string) {
+  const url = appUrl(invitePath(slug, token));
   if (linkedin) url.searchParams.set("linkedin", linkedin);
   return NextResponse.redirect(url);
 }
@@ -25,7 +26,7 @@ export async function GET(request: Request) {
   const invite = state ? await readLinkedinState(state) : null;
 
   if (!invite) {
-    return NextResponse.redirect(new URL("/", request.url));
+    return NextResponse.redirect(appUrl("/"));
   }
 
   const role = await loadOpenRole(invite.slug);
@@ -40,23 +41,23 @@ export async function GET(request: Request) {
     : null;
 
   if (error || !code) {
-    return applyRedirect(request, invite.slug, token, "denied");
+    return applyRedirect(invite.slug, token, "denied");
   }
   if (!linkedinConfigured()) {
-    return applyRedirect(request, invite.slug, token, "unconfigured");
+    return applyRedirect(invite.slug, token, "unconfigured");
   }
   if (!role || !candidate) {
-    return NextResponse.redirect(new URL("/", request.url));
+    return NextResponse.redirect(appUrl("/"));
   }
 
   try {
     const profile = await exchangeLinkedinCode(code);
     if (!profile.name) {
-      return applyRedirect(request, invite.slug, token, "error");
+      return applyRedirect(invite.slug, token, "error");
     }
 
     if (profile.email && profile.email.toLowerCase() !== candidate.email.toLowerCase()) {
-      return applyRedirect(request, invite.slug, token, "error");
+      return applyRedirect(invite.slug, token, "error");
     }
 
     const linkedinUrl = profile.linkedinUrl || candidate.linkedinUrl || null;
@@ -79,7 +80,7 @@ export async function GET(request: Request) {
     });
     return attachLinkedinPrefill(
       attachApplyCookie(
-        applyRedirect(request, invite.slug, token, profile.email ? "ok" : "email"),
+        applyRedirect(invite.slug, token, profile.email ? "ok" : "email"),
         candidate.id,
         invite.slug,
       ),
@@ -89,6 +90,6 @@ export async function GET(request: Request) {
       linkedinUrl ?? "",
     );
   } catch {
-    return applyRedirect(request, invite.slug, token, "error");
+    return applyRedirect(invite.slug, token, "error");
   }
 }

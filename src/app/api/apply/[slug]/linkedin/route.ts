@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { appUrl } from "@/lib/app-url";
 import { loadApplyCandidate, loadOpenRole } from "@/lib/apply-access";
 import { encodeInviteToken, invitePath } from "@/lib/invite";
 import {
@@ -11,9 +12,9 @@ export async function GET(request: Request, ctx: { params: Promise<{ slug: strin
   const { slug } = await ctx.params;
   const role = await loadOpenRole(slug);
   const token = new URL(request.url).searchParams.get("t") ?? "";
-  const applyUrl = new URL(invitePath(slug, token || null), request.url);
+  const applyUrl = appUrl(invitePath(slug, token || null));
   if (!role) {
-    return NextResponse.redirect(new URL("/", request.url));
+    return NextResponse.redirect(appUrl("/"));
   }
 
   const loaded = await loadApplyCandidate(slug, token || null);
@@ -30,7 +31,7 @@ export async function GET(request: Request, ctx: { params: Promise<{ slug: strin
       inviteExpiresAt: loaded.candidate.inviteExpiresAt,
       role: { slug },
     });
-  const redirectUrl = new URL(invitePath(slug, inviteToken), request.url);
+  const redirectUrl = appUrl(invitePath(slug, inviteToken));
 
   if (!linkedinConfigured()) {
     redirectUrl.searchParams.set("linkedin", "unconfigured");
