@@ -8,7 +8,7 @@ import { useToast } from "@/components/ui/toast";
 import type { ScoreCategory, ScoreQuote } from "@/lib/score";
 
 const TABS = [
-  { id: "rubric", label: "Rubric" },
+  { id: "rubric", label: "Scoring" },
   { id: "quotes", label: "Key quotes" },
   { id: "transcript", label: "Transcript" },
 ];
@@ -101,7 +101,7 @@ export function ScorecardPanels({
 
       {tab === "rubric" ? (
         <Panel className="mt-6 p-6">
-          <h2 className="text-[24px] font-semibold leading-8">Rubric</h2>
+          <h2 className="text-[24px] font-semibold leading-8">Scoring</h2>
           {categories.length === 0 ? (
             <p className="mt-4 text-[18px] leading-7 text-secondary">No category scores yet.</p>
           ) : (
