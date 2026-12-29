@@ -33,11 +33,12 @@ const jdSchema = z.object({
   baseMax: z.number().int().min(0),
   commissionNotes: z.string().trim().min(1).max(600),
   perks: z.array(z.string().trim().min(1).max(200)).max(12),
+  interviewMinutes: z.union([z.literal(7), z.literal(15), z.literal(30)]),
 });
 
 const questionsSchema = z.object({
   section: z.literal("questions"),
-  interviewQuestions: z.array(questionSchema).min(1).max(8),
+  interviewQuestions: z.array(questionSchema).min(1).max(20),
   rolePlay: z.string().trim().max(800),
   payAvailabilityCheck: z.string().trim().max(400),
 });
@@ -58,7 +59,7 @@ const fullSchema = z.object({
   mustHaves: z.array(z.string().trim().min(1).max(300)).min(1).max(12),
   experienceSignals: z.array(z.string().trim().min(1).max(300)).max(8),
   redFlags: z.array(z.string().trim().min(1).max(300)).min(1).max(12),
-  interviewQuestions: z.array(questionSchema).max(8),
+  interviewQuestions: z.array(questionSchema).max(20),
   rolePlay: z.string().trim().max(800),
   payAvailabilityCheck: z.string().trim().max(400),
   rubricCategories: z.array(categorySchema).max(8),
@@ -114,7 +115,12 @@ export async function PATCH(request: Request, ctx: { params: Promise<{ id: strin
     await prisma.$transaction([
       prisma.role.update({
         where: { id: role.id },
-        data: { title: data.title, workMode: data.workMode, location: data.location },
+        data: {
+          title: data.title,
+          workMode: data.workMode,
+          location: data.location,
+          interviewMinutes: data.interviewMinutes,
+        },
       }),
       prisma.idealProfile.upsert({
         where: { roleId: role.id },

@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { canAccessInterview } from "@/lib/interview-access";
-import { interviewCapSeconds } from "@/lib/cap";
+import { sessionCallSeconds } from "@/lib/cap";
 import type { UsageTotals } from "@/lib/cost";
 import {
   rescoreIfSpeechArrived,
@@ -30,7 +30,7 @@ export async function POST(request: Request) {
   const startedAt = interview.startedAt;
   const durationSec = startedAt
     ? Math.min(
-        interviewCapSeconds(),
+        sessionCallSeconds(interview, interview.candidate.role.interviewMinutes),
         Math.max(0, Math.round((Date.now() - startedAt.getTime()) / 1000)),
       )
     : 0;

@@ -39,6 +39,7 @@ export function VoiceRoom({
   consentLocked?: boolean;
   allowRetry?: boolean;
 }) {
+  const [liveCap, setLiveCap] = useState(capSeconds);
   const [consent, setConsent] = useState(consentLocked);
   const [status, setStatus] = useState<"idle" | "connecting" | "live" | "ended" | "error">("idle");
   const [connected, setConnected] = useState(false);
@@ -75,10 +76,10 @@ export function VoiceRoom({
   const persistTimerRef = useRef<number | null>(null);
   const persistTickRef = useRef<number | null>(null);
 
-  const remaining = Math.max(capSeconds - elapsed, 0);
+  const remaining = Math.max(liveCap - elapsed, 0);
   const liveCost = useMemo(() => costUsd("gpt-realtime-2.1-mini", usageRef.current), [lines, elapsed]);
   const transcriptRef = useRef<HTMLDivElement | null>(null);
-  const capLabel = formatCap(capSeconds);
+  const capLabel = formatCap(liveCap);
   const draftRef = useRef<Line | null>(null);
 
   useEffect(() => {
@@ -127,12 +128,12 @@ export function VoiceRoom({
       if (!startedAtRef.current) return;
       const next = Math.floor((Date.now() - startedAtRef.current) / 1000);
       setElapsed(next);
-      if (next >= capSeconds) {
+      if (next >= liveCap) {
         void endCall("cap");
       }
     }, 250);
     return () => window.clearInterval(id);
-  }, [status, capSeconds]);
+  }, [status, liveCap]);
 
   function lineStamp() {
     if (!startedAtRef.current) return 0;
@@ -540,6 +541,7 @@ export function VoiceRoom({
       const data = (await response.json()) as {
         sessionId?: string;
         sdp?: string;
+        capSeconds?: number;
         error?: string;
       };
       if (!response.ok || !data.sdp || !data.sessionId) {
@@ -551,6 +553,7 @@ export function VoiceRoom({
       }
 
       sessionIdRef.current = data.sessionId;
+      if (typeof data.capSeconds === "number" && data.capSeconds > 0) setLiveCap(data.capSeconds);
       await pc.setRemoteDescription({ type: "answer", sdp: data.sdp });
       connectTimerRef.current = window.setTimeout(() => {
         if (!connectedRef.current) {

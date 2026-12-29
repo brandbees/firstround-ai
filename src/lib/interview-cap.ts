@@ -1,10 +1,10 @@
-import { interviewCapSeconds } from "@/lib/cap";
+import { sessionCallSeconds } from "@/lib/cap";
 import { prisma } from "@/lib/prisma";
 import { hangupOpenAiCall } from "@/lib/realtime-hangup";
 import { interviewWasLive, scoreInterview } from "@/lib/score";
 
-export function armInterviewCap(sessionId: string, openaiCallId: string | null) {
-  const capMs = interviewCapSeconds() * 1000;
+export function armInterviewCap(sessionId: string, openaiCallId: string | null, capSeconds: number) {
+  const capMs = capSeconds * 1000;
   setTimeout(() => {
     void hangupOpenAiCall(openaiCallId);
     setTimeout(() => {
@@ -28,7 +28,7 @@ async function abortIfNeverLive(sessionId: string, openaiCallId: string | null) 
 
   await hangupOpenAiCall(openaiCallId ?? interview.openaiCallId);
   await prisma.interviewSession.update({
-    where: { id: sessionId },
+    where: { id: interview.id },
     data: { status: "aborted", endedAt: new Date() },
   });
   await prisma.interviewEvent.create({
@@ -43,11 +43,15 @@ async function abortIfNeverLive(sessionId: string, openaiCallId: string | null) 
 export async function expireInterviewIfLive(sessionId: string) {
   const interview = await prisma.interviewSession.findUnique({
     where: { id: sessionId },
-    include: { cost: true, events: { where: { type: "clock_start" }, take: 1 } },
+    include: {
+      cost: true,
+      role: { select: { interviewMinutes: true } },
+      events: { where: { type: "clock_start" }, take: 1 },
+    },
   });
   if (!interview || interview.status !== "in_progress" || !interview.startedAt) return;
 
-  const capSeconds = interviewCapSeconds();
+  const capSeconds = sessionCallSeconds(interview, interview.role.interviewMinutes);
   const durationSec = Math.max(0, Math.round((Date.now() - interview.startedAt.getTime()) / 1000));
   if (durationSec < capSeconds) return;
 

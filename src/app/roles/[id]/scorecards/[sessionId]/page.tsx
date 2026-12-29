@@ -50,6 +50,14 @@ function asHighlights(value: unknown): ScoreHighlights {
     callCostUsd: typeof row.callCostUsd === "number" ? row.callCostUsd : 0,
     scoringCostUsd: typeof row.scoringCostUsd === "number" ? row.scoringCostUsd : 0,
     scoringUsage: { inputTokens: 0, outputTokens: 0, cachedTokens: 0 },
+    askedQuestions: Array.isArray(row.askedQuestions)
+      ? row.askedQuestions.filter((item): item is string => typeof item === "string")
+      : [],
+    skippedQuestions: Array.isArray(row.skippedQuestions)
+      ? row.skippedQuestions.filter((item): item is string => typeof item === "string")
+      : [],
+    askedCount: typeof row.askedCount === "number" ? row.askedCount : undefined,
+    plannedCount: typeof row.plannedCount === "number" ? row.plannedCount : undefined,
   };
 }
 
@@ -178,6 +186,26 @@ export default async function ScorecardPage({
                 A person decides whether to continue. This score is a draft from the call.
               </p>
             </Panel>
+
+            {highlights.plannedCount ? (
+              <Panel className="p-6">
+                <h2 className="text-[24px] font-semibold leading-8">Questions tested</h2>
+                <p className="mt-3 text-[18px] leading-7">
+                  Asked {highlights.askedCount ?? 0} of {highlights.plannedCount}
+                </p>
+                {highlights.skippedQuestions?.length ? (
+                  <ul className="mt-4 flex flex-col gap-3">
+                    {highlights.skippedQuestions.map((question) => (
+                      <li key={question} className="text-[16px] leading-6 text-secondary">
+                        Skipped · {question}
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="mt-3 text-[16px] leading-6 text-secondary">Every saved question was asked.</p>
+                )}
+              </Panel>
+            ) : null}
 
             <ScorecardPanels
               initialTab={tab}

@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { canAccessInterview } from "@/lib/interview-access";
+import { sessionCallSeconds } from "@/lib/cap";
 import { armInterviewCap } from "@/lib/interview-cap";
 import { prisma } from "@/lib/prisma";
 
@@ -52,7 +53,11 @@ export async function POST(request: Request) {
       payloadJson: { startedAt: startedAt.toISOString() },
     },
   });
-  armInterviewCap(interview.id, interview.openaiCallId);
+  armInterviewCap(
+    interview.id,
+    interview.openaiCallId,
+    sessionCallSeconds(interview, interview.candidate.role.interviewMinutes),
+  );
 
   return NextResponse.json({ ok: true, startedAt });
 }

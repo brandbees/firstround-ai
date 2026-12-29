@@ -10,6 +10,13 @@ import { Tabs } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { useToast } from "@/components/ui/toast";
 import type { InterviewQuestion, RubricCategory } from "@/lib/role-view";
+import {
+  INTERVIEW_MINUTE_OPTIONS,
+  QUESTION_SAFETY_MAX,
+  fitWarning,
+  normalizeInterviewMinutes,
+  questionFit,
+} from "@/lib/interview-plan";
 import { InvitePanel } from "./invite-panel";
 
 type RoleDraft = {
@@ -29,6 +36,9 @@ type RoleDraft = {
   interviewItems: InterviewQuestion[];
   rolePlay: string;
   payAvailabilityCheck: string;
+  interviewMinutes: 7 | 15 | 30;
+  callSeconds: number;
+  serverCapSeconds: number;
   shortCall: boolean;
   rubricCategories: RubricCategory[];
   hasPack: boolean;
@@ -83,7 +93,9 @@ export function RoleEditor({
   const [signals, setSignals] = useState(role.experienceSignals.join("\n"));
   const [redFlags, setRedFlags] = useState(role.redFlags.join("\n"));
   const [items, setItems] = useState(
-    role.interviewItems.length > 0 ? role.interviewItems.slice(0, 8) : [{ prompt: "", expectedAnswer: "" }],
+    role.interviewItems.length > 0
+      ? role.interviewItems.slice(0, QUESTION_SAFETY_MAX)
+      : [{ prompt: "", expectedAnswer: "" }],
   );
   const [categories, setCategories] = useState(role.rubricCategories);
   const [perks, setPerks] = useState(role.perks.join("\n"));
@@ -100,7 +112,11 @@ export function RoleEditor({
     setMustHaves(role.mustHaves.join("\n"));
     setSignals(role.experienceSignals.join("\n"));
     setRedFlags(role.redFlags.join("\n"));
-    setItems(role.interviewItems.length > 0 ? role.interviewItems.slice(0, 8) : [{ prompt: "", expectedAnswer: "" }]);
+    setItems(
+      role.interviewItems.length > 0
+        ? role.interviewItems.slice(0, QUESTION_SAFETY_MAX)
+        : [{ prompt: "", expectedAnswer: "" }],
+    );
     setCategories(role.rubricCategories);
     setPerks(role.perks.join("\n"));
   }, [role]);
@@ -112,10 +128,11 @@ export function RoleEditor({
   }
 
   const weightTotal = categories.reduce((sum, item) => sum + (Number.isFinite(item.weight) ? item.weight : 0), 0);
+  const callSeconds = Math.min(draft.interviewMinutes * 60, draft.serverCapSeconds);
 
   function addQuestion() {
-    if (items.length >= 8) {
-      toast("Interview can have up to 8 questions", "error");
+    if (items.length >= QUESTION_SAFETY_MAX) {
+      toast("Interview can have up to 20 questions", "error");
       return;
     }
     setItems((prev) => [...prev, { prompt: "", expectedAnswer: "" }]);
@@ -186,6 +203,7 @@ export function RoleEditor({
         baseMax: Number(draft.baseMax),
         commissionNotes: draft.commissionNotes || "AI estimate",
         perks: lines(perks),
+        interviewMinutes: normalizeInterviewMinutes(draft.interviewMinutes),
       }),
     });
     const body = (await res.json().catch(() => null)) as { error?: string } | null;
@@ -194,7 +212,11 @@ export function RoleEditor({
       toast(body?.error ?? "Could not save the JD", "error");
       return false;
     }
-    toast("JD saved");
+    toast(
+      draft.hasPack
+        ? "JD saved. Rebuild questions if the call length changed."
+        : "JD saved",
+    );
     router.refresh();
     return true;
   }
@@ -407,6 +429,32 @@ export function RoleEditor({
                 </label>
               </div>
               <label className="flex flex-col gap-2 text-[18px] font-medium leading-7">
+                Interview length
+                <select
+                  className="h-12 rounded-lg border border-border bg-surface px-4 text-[18px] leading-7"
+                  value={draft.interviewMinutes}
+                  onChange={(event) =>
+                    setDraft({
+                      ...draft,
+                      interviewMinutes: normalizeInterviewMinutes(event.target.value),
+                    })
+                  }
+                >
+                  {INTERVIEW_MINUTE_OPTIONS.map((minutes) => (
+                    <option key={minutes} value={minutes}>
+                      {minutes} minutes
+                    </option>
+                  ))}
+                </select>
+                <span className="text-[16px] font-normal leading-6 text-secondary">
+                  Live call {Math.round(callSeconds / 60)} min
+                  {callSeconds < draft.interviewMinutes * 60
+                    ? ` · server cap is ${Math.round(callSeconds / 60)} min`
+                    : ""}
+                  . Usually fits about {questionFit(draft.interviewMinutes).likelyFit} questions.
+                </span>
+              </label>
+              <label className="flex flex-col gap-2 text-[18px] font-medium leading-7">
                 Duties
                 <Textarea value={duties} onChange={(event) => setDuties(event.target.value)} />
               </label>
@@ -501,13 +549,21 @@ export function RoleEditor({
                   <p className="mt-1 text-[16px] leading-6 text-secondary">
                     Add or remove questions. Saving updates the expected answers.
                   </p>
+                  {fitWarning(items.length, draft.interviewMinutes) ? (
+                    <p className="mt-2 text-[16px] leading-6 text-secondary">
+                      {fitWarning(items.length, draft.interviewMinutes)}
+                    </p>
+                  ) : null}
                 </div>
                 <div className="flex items-center gap-3">
-                  <p className="text-[16px] leading-6 text-secondary">{items.length} of 8</p>
+                  <p className="text-[16px] leading-6 text-secondary">
+                    {items.length} added · ~{questionFit(draft.interviewMinutes).likelyFit} fit in{" "}
+                    {draft.interviewMinutes} min
+                  </p>
                   <Button
                     variant="secondary"
                     className="h-10 px-4 text-[16px]"
-                    disabled={items.length >= 8 || pending !== null}
+                    disabled={items.length >= QUESTION_SAFETY_MAX || pending !== null}
                     onClick={addQuestion}
                   >
                     Add question
@@ -575,7 +631,11 @@ export function RoleEditor({
                   <span className="font-normal text-secondary">
                     {role.shortCall
                       ? "Used only if time remains on this short test call."
-                      : "About two minutes, after the questions."}
+                      : draft.interviewMinutes >= 30
+                        ? "About five minutes, after the questions."
+                        : draft.interviewMinutes >= 15
+                          ? "About three minutes, after the questions."
+                          : "About two minutes, after the questions."}
                   </span>
                   <Textarea
                     className="min-h-24"

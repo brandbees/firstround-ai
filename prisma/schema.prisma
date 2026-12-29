@@ -71,10 +71,11 @@ model Role {
   title     String
   workMode  WorkMode
   location  String
-  slug      String     @unique
-  status    RoleStatus @default(draft)
-  createdAt DateTime   @default(now())
-  updatedAt DateTime   @updatedAt
+  slug               String     @unique
+  status             RoleStatus @default(draft)
+  interviewMinutes   Int        @default(15)
+  createdAt          DateTime   @default(now())
+  updatedAt          DateTime   @updatedAt
 
   idealProfile  IdealProfile?
   compBenchmark CompBenchmark?
@@ -146,6 +147,7 @@ model InterviewSession {
   audioUrl       String?
   transcriptJson Json?
   durationSec    Int?
+  capSeconds     Int?
   status         InterviewStatus @default(consented)
   openaiCallId   String?
   startedAt      DateTime?

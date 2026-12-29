@@ -9,6 +9,7 @@ import {
   interviewScriptFrom,
   rubricCategoriesFrom,
 } from "@/lib/role-view";
+import { questionCoverage } from "@/lib/question-coverage";
 
 type TranscriptLine = { role?: string; text?: string };
 
@@ -20,6 +21,10 @@ export type ScoreHighlights = {
   callCostUsd: number;
   scoringCostUsd: number;
   scoringUsage: { inputTokens: number; outputTokens: number; cachedTokens: number };
+  askedQuestions?: string[];
+  skippedQuestions?: string[];
+  askedCount?: number;
+  plannedCount?: number;
 };
 
 type ModelScore = {
@@ -162,6 +167,10 @@ export async function scoreInterview(sessionId: string) {
   const spoken = candidateText(lines);
   const rubric = rubricCategoriesFrom(session.role.idealProfile?.rubricJson);
   const script = interviewScriptFrom(session.role.idealProfile?.interviewScriptJson);
+  const coverage = questionCoverage(
+    script.items.map((item) => item.prompt),
+    session.transcriptJson,
+  );
 
   if (!spoken) {
     const highlights: ScoreHighlights = {
@@ -170,6 +179,10 @@ export async function scoreInterview(sessionId: string) {
       callCostUsd: callCostUsd ?? 0,
       scoringCostUsd: 0,
       scoringUsage: { inputTokens: 0, outputTokens: 0, cachedTokens: 0 },
+      askedQuestions: coverage.asked,
+      skippedQuestions: coverage.skipped,
+      askedCount: coverage.askedCount,
+      plannedCount: coverage.plannedCount,
     };
     await prisma.interviewScore.upsert({
       where: { sessionId },
@@ -208,6 +221,8 @@ export async function scoreInterview(sessionId: string) {
         "If the candidate refuses the required location or work mode, add a red flag. That is a dealbreaker: totalScore must be 39 or lower even if the skill answers are decent.",
         "If the transcript is thin or cut off, say so and keep the score conservative.",
         "If the candidate never spoke, totalScore must be 0.",
+        "Score only the questions that were asked on this call. Do not penalize skipped questions, and do not add a red flag because a question was not asked.",
+        "A longer call can support deeper evidence. Judge the answers that were given.",
       ].join(" "),
       input: JSON.stringify({
         role: {
@@ -217,7 +232,8 @@ export async function scoreInterview(sessionId: string) {
           mustHaves: asStringList(session.role.idealProfile?.mustHavesJson),
           redFlags: asStringList(session.role.idealProfile?.redFlagsJson),
           rubric,
-          expectedAnswers: script.items,
+          expectedAnswers: script.items.filter((item) => coverage.asked.includes(item.prompt)),
+          skippedQuestions: coverage.skipped,
           availabilityCheck: "Ask notice period and weekly hours. Do not use pay, salary, perks, or a pay range.",
         },
         candidate: {
@@ -227,6 +243,8 @@ export async function scoreInterview(sessionId: string) {
         interview: {
           status: session.status,
           durationSec: session.durationSec,
+          askedCount: coverage.askedCount,
+          plannedCount: coverage.plannedCount,
           transcript: transcriptText(lines),
         },
       }),
@@ -260,6 +278,10 @@ export async function scoreInterview(sessionId: string) {
       callCostUsd: callCostUsd ?? 0,
       scoringCostUsd,
       scoringUsage: result.usage,
+      askedQuestions: coverage.asked,
+      skippedQuestions: coverage.skipped,
+      askedCount: coverage.askedCount,
+      plannedCount: coverage.plannedCount,
     };
 
     await prisma.interviewScore.upsert({

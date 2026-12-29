@@ -5,7 +5,7 @@ import { refreshExpectedAnswers } from "@/lib/builder";
 import { prisma } from "@/lib/prisma";
 import { asStringList, jdFrom } from "@/lib/role-view";
 
-export const maxDuration = 60;
+export const maxDuration = 120;
 
 const bodySchema = z.object({
   interviewQuestions: z
@@ -16,7 +16,7 @@ const bodySchema = z.object({
       }),
     )
     .min(1)
-    .max(8),
+    .max(20),
   rolePlay: z.string().trim().max(800),
   payAvailabilityCheck: z.string().trim().max(400),
 });

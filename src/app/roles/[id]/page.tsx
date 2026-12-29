@@ -1,7 +1,8 @@
 import { notFound } from "next/navigation";
 import { auth } from "@/auth";
 import { AppShell } from "@/components/app-shell";
-import { interviewCapSeconds } from "@/lib/cap";
+import { interviewCapSeconds, plannedCallSeconds } from "@/lib/cap";
+import { normalizeInterviewMinutes } from "@/lib/interview-plan";
 import { encodeInviteToken, inviteIsActive, inviteUrl } from "@/lib/invite";
 import { prisma } from "@/lib/prisma";
 import { candidateSpoke } from "@/lib/score";
@@ -115,7 +116,10 @@ export default async function RolePage({
           interviewItems: script.items,
           rolePlay: script.rolePlay,
           payAvailabilityCheck: script.payAvailabilityCheck,
-          shortCall: interviewCapSeconds() <= 180,
+          interviewMinutes: normalizeInterviewMinutes(role.interviewMinutes),
+          callSeconds: plannedCallSeconds(role.interviewMinutes),
+          serverCapSeconds: interviewCapSeconds(),
+          shortCall: plannedCallSeconds(role.interviewMinutes) <= 180,
           rubricCategories: rubricCategoriesFrom(role.idealProfile?.rubricJson),
           hasPack: hasInterviewPack(
             role.idealProfile?.interviewScriptJson,

@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { completeJson } from "@/lib/openai-json";
 import { candidatePayCheck, spokenPayCheck as buildSpokenPayCheck } from "@/lib/pay-check";
+import { normalizeInterviewMinutes, packQuestionRange } from "@/lib/interview-plan";
 import { prisma } from "@/lib/prisma";
 import type { WorkMode } from "@/generated/prisma/client";
 
@@ -611,7 +612,7 @@ export const interviewPackSchema = z.object({
       }),
     )
     .min(4)
-    .max(6),
+    .max(10),
   rolePlay: z.string().min(20).max(800),
   payAvailabilityCheck: z.string().min(12).max(280),
   rubric: rubricSchema,
@@ -793,7 +794,9 @@ export async function buildInterviewPack(input: {
   baseMax: number;
   currency: string;
   commissionNotes: string;
+  interviewMinutes?: number;
 }): Promise<InterviewPack> {
+  const range = packQuestionRange(input.interviewMinutes ?? 15);
   const raw = await completeJson<unknown>({
     name: "interview_pack",
     schema: {
@@ -802,8 +805,8 @@ export async function buildInterviewPack(input: {
       properties: {
         questions: {
           type: "array",
-          minItems: 4,
-          maxItems: 6,
+          minItems: range.min,
+          maxItems: range.max,
           items: {
             type: "object",
             additionalProperties: false,
@@ -849,11 +852,13 @@ export async function buildInterviewPack(input: {
       "Scoring categories must add to 100.",
       "Do not reuse another role's questions or rubric.",
       "The availability check must ask notice period and hours. Do not mention pay, salary, perks, or a pay range.",
+      `This call lasts ${normalizeInterviewMinutes(input.interviewMinutes)} minutes. Write ${range.min} to ${range.max} spoken questions that fit that length.`,
     ].join(" "),
     input: JSON.stringify(input),
   });
 
   const pack = interviewPackSchema.parse(clipInterviewPack(raw));
+  pack.questions = pack.questions.slice(0, range.max);
   pack.rubric.categories = normalizeRubricWeights(pack.rubric.categories);
   pack.payAvailabilityCheck = spokenPayCheck(input);
   return pack;

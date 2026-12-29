@@ -11,7 +11,7 @@ import {
 import { encodeInviteToken, inviteLivePath } from "@/lib/invite";
 import { prisma } from "@/lib/prisma";
 import { linkedinConfigured, readLinkedinPrefill } from "@/lib/linkedin-oauth";
-import { interviewCapLabel } from "@/lib/cap";
+import { interviewCapLabel, plannedCallSeconds } from "@/lib/cap";
 import { ApplyComplete } from "./apply-complete";
 import { ApplyFlow } from "./apply-flow";
 
@@ -103,7 +103,7 @@ export default async function ApplyPage({
   const prefill = candidate ? await readLinkedinPrefill(slug) : null;
   const schedule = candidate?.schedules[0] ?? null;
   const locationLine = `${workModeLabel(role.workMode)} · ${role.location}`;
-  const capLabel = interviewCapLabel();
+  const capLabel = interviewCapLabel(plannedCallSeconds(role.interviewMinutes));
 
   if (!candidate) {
     return (

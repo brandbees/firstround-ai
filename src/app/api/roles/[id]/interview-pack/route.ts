@@ -4,7 +4,7 @@ import { prisma } from "@/lib/prisma";
 import { buildInterviewPack, persistInterviewPack } from "@/lib/builder";
 import { asStringList, jdFrom } from "@/lib/role-view";
 
-export const maxDuration = 60;
+export const maxDuration = 90;
 
 export async function POST(_request: Request, ctx: { params: Promise<{ id: string }> }) {
   const session = await auth();
@@ -46,6 +46,7 @@ export async function POST(_request: Request, ctx: { params: Promise<{ id: strin
       baseMax: role.compBenchmark?.baseMax ?? 0,
       currency: role.compBenchmark?.currency ?? "PKR",
       commissionNotes: role.compBenchmark?.commissionNotes ?? "AI estimate",
+      interviewMinutes: role.interviewMinutes,
     });
     await persistInterviewPack(role.id, pack);
     await prisma.auditLog.create({

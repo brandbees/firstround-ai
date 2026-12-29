@@ -1,7 +1,7 @@
 import { createHash } from "crypto";
 import { NextResponse } from "next/server";
 import { auth } from "@/auth";
-import { interviewCapSeconds } from "@/lib/cap";
+import { plannedCallSeconds, sessionCallSeconds } from "@/lib/cap";
 import { interviewIceServers } from "@/lib/ice-servers";
 import { candidateReady } from "@/lib/apply-access";
 import { candidateSpoke } from "@/lib/score";
@@ -63,6 +63,7 @@ export async function POST(request: Request) {
   let roleId: string;
   let safetySeed: string;
   let instructions: string;
+  let capSeconds: number;
 
   if (apply) {
     const candidate = await prisma.candidate.findUnique({
@@ -113,11 +114,12 @@ export async function POST(request: Request) {
     candidateId = candidate.id;
     roleId = candidate.roleId;
     safetySeed = candidate.id;
+    capSeconds = plannedCallSeconds(candidate.role.interviewMinutes);
     instructions = realtimeInstructions({
       title: candidate.role.title,
       candidateName: candidate.name,
       scriptJson: candidate.role.idealProfile?.interviewScriptJson,
-      capSeconds: interviewCapSeconds(),
+      capSeconds,
       workMode: candidate.role.workMode,
       location: candidate.role.location,
     });
@@ -148,10 +150,11 @@ export async function POST(request: Request) {
     candidateId = candidate.id;
     roleId = role.id;
     safetySeed = manager.user.id;
+    capSeconds = plannedCallSeconds(role.interviewMinutes);
     instructions = realtimeInstructions({
       title: role.title,
       scriptJson: role.idealProfile?.interviewScriptJson,
-      capSeconds: interviewCapSeconds(),
+      capSeconds,
       workMode: role.workMode,
       location: role.location,
     });
@@ -165,6 +168,7 @@ export async function POST(request: Request) {
       roleId,
       status: "in_progress",
       startedAt: new Date(),
+      capSeconds,
     },
   });
 
@@ -230,9 +234,14 @@ export async function POST(request: Request) {
   armConnectWatchdog(interview.id, openaiCallId);
   setTimeout(() => {
     void prisma.interviewSession
-      .findUnique({ where: { id: interview.id }, select: { status: true, openaiCallId: true } })
+      .findUnique({
+        where: { id: interview.id },
+        select: { status: true, openaiCallId: true, capSeconds: true },
+      })
       .then((row) => {
-        if (row?.status === "in_progress") armInterviewCap(interview.id, row.openaiCallId);
+        if (row?.status === "in_progress") {
+          armInterviewCap(interview.id, row.openaiCallId, sessionCallSeconds(row, null));
+        }
       })
       .catch(() => undefined);
   }, 90000);
@@ -241,7 +250,7 @@ export async function POST(request: Request) {
     sessionId: interview.id,
     sdp: answer,
     startedAt: interview.startedAt,
-    capSeconds: interviewCapSeconds(),
+    capSeconds,
     model: MODEL,
   });
 }

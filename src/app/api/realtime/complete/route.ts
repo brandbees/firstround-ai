@@ -1,7 +1,7 @@
 import { after, NextResponse } from "next/server";
 import { canAccessInterview } from "@/lib/interview-access";
 import { prisma } from "@/lib/prisma";
-import { interviewCapSeconds } from "@/lib/cap";
+import { sessionCallSeconds } from "@/lib/cap";
 import { costUsd, emptyUsage, type UsageTotals } from "@/lib/cost";
 import { usageHasSpend } from "@/lib/cost-display";
 import { englishTranscript } from "@/lib/english-caption";
@@ -43,7 +43,7 @@ export async function POST(request: Request) {
   const alreadyDone =
     interview.status === "completed" || interview.status === "expired" || interview.status === "aborted";
   const endedAt = interview.endedAt ?? new Date();
-  const capSeconds = interviewCapSeconds();
+  const capSeconds = sessionCallSeconds(interview, interview.candidate.role.interviewMinutes);
   const durationSec = Math.max(
     0,
     Math.round((endedAt.getTime() - startedAt.getTime()) / 1000),

@@ -2,7 +2,7 @@ import { notFound, redirect } from "next/navigation";
 import { PoweredBy } from "@/components/powered-by";
 import { Wordmark } from "@/components/wordmark";
 import { candidateInterviewDone, candidateReady, candidateSavedCall, loadApplyCandidate } from "@/lib/apply-access";
-import { interviewCapSeconds } from "@/lib/cap";
+import { plannedCallSeconds } from "@/lib/cap";
 import { encodeInviteToken, invitePath } from "@/lib/invite";
 import { settleInterruptedInterview } from "@/lib/interview-interrupt";
 import { VoiceRoom } from "@/app/voice/voice-room";
@@ -70,7 +70,7 @@ export default async function ApplyLivePage({
         ) : (
           <main className="mx-auto w-full px-4 py-8 md:px-8">
             <VoiceRoom
-              capSeconds={interviewCapSeconds()}
+              capSeconds={plannedCallSeconds(loaded.role.interviewMinutes)}
               title={loaded.role.title}
               subtitle={`${locationLine} · Role Pack questions`}
               consentLocked
