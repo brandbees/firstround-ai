@@ -1,5 +1,3 @@
-import { candidatePayCheck } from "@/lib/pay-check";
-
 export function asStringList(value: unknown): string[] {
   return Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
 }
@@ -38,8 +36,7 @@ export function interviewScriptFrom(value: unknown) {
     questions: questions.map((item) => item.prompt),
     items: questions,
     rolePlay: typeof row.rolePlay === "string" ? row.rolePlay : "",
-    payAvailabilityCheck:
-      typeof row.payAvailabilityCheck === "string" ? candidatePayCheck(row.payAvailabilityCheck) : "",
+    payAvailabilityCheck: typeof row.payAvailabilityCheck === "string" ? row.payAvailabilityCheck : "",
   };
 }
 

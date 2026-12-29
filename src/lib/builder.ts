@@ -848,7 +848,7 @@ export async function buildInterviewPack(input: {
       "Each question needs a spoken prompt and the answer that should pass.",
       "Scoring categories must add to 100.",
       "Do not reuse another role's questions or rubric.",
-      "The pay check must ask the candidate's own expected monthly base, notice period, and hours. Do not mention a pay range or estimate.",
+      "The availability check must ask notice period and hours. Do not mention pay, salary, perks, or a pay range.",
     ].join(" "),
     input: JSON.stringify(input),
   });
@@ -929,4 +929,39 @@ export async function persistInterviewPack(roleId: string, pack: InterviewPack) 
       },
     },
   });
+}
+
+export async function refreshExpectedAnswers(input: {
+  title: string;
+  duties: string[];
+  mustHaves: string[];
+  questions: { prompt: string; expectedAnswer: string }[];
+}) {
+  const raw = await completeJson<{ answers: string[] }>({
+    name: "expected_answers",
+    schema: {
+      type: "object",
+      additionalProperties: false,
+      required: ["answers"],
+      properties: {
+        answers: {
+          type: "array",
+          minItems: input.questions.length,
+          maxItems: input.questions.length,
+          items: { type: "string", minLength: 12, maxLength: 400 },
+        },
+      },
+    },
+    instructions: [
+      "Write the expected passing answer for each interview question, in the same order.",
+      "Use only this saved JD. Do not mention pay, salary, compensation, perks, or a pay range.",
+      "Each answer should say what a strong candidate would cover.",
+    ].join(" "),
+    input: JSON.stringify(input),
+  });
+  const answers = Array.isArray(raw.answers) ? raw.answers : [];
+  return input.questions.map((item, index) => ({
+    prompt: item.prompt,
+    expectedAnswer: String(answers[index] ?? item.expectedAnswer).trim().slice(0, 400),
+  }));
 }

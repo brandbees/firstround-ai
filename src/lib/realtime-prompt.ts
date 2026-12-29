@@ -1,4 +1,4 @@
-import { candidatePayCheck } from "@/lib/pay-check";
+import { liveAvailabilityCheck } from "@/lib/pay-check";
 import { interviewScriptFrom } from "@/lib/role-view";
 
 export function realtimeInstructions(opts: {
@@ -6,9 +6,11 @@ export function realtimeInstructions(opts: {
   candidateName?: string | null;
   scriptJson?: unknown;
   capSeconds?: number;
+  workMode?: string | null;
+  location?: string | null;
 }) {
   const script = interviewScriptFrom(opts.scriptJson);
-  const questions = script.items.map((item) => item.prompt).filter(Boolean).slice(0, 5);
+  const questions = script.items.map((item) => item.prompt).filter(Boolean).slice(0, 8);
   const cap = opts.capSeconds && opts.capSeconds > 0 ? opts.capSeconds : 420;
   const minutes = Math.max(1, Math.round(cap / 60));
   const shortCall = cap <= 180;
@@ -19,9 +21,9 @@ export function realtimeInstructions(opts: {
     "Ask one question at a time. Do not coach, hint at expected answers, or reveal any score.",
     "If an answer is thin, ask one short follow-up, then move on. Do not repeat the same question more than once, and do not restart the intro.",
     shortCall
-      ? "This is a short screen. Ask at most two role questions, then a short pay and availability check. Skip the long scenario unless time remains."
-      : "If time is short, skip extra follow-ups. Always cover the scenario and the pay check before closing.",
-    "Ask the candidate for their own pay expectation and availability. Do not present a market estimate or a listed range as an offer.",
+      ? "This is a short screen. Ask at most two role questions, then a short availability check. Skip the long scenario unless time remains."
+      : "If time is short, skip extra follow-ups. Always cover the scenario and the availability check before closing.",
+    "Do not discuss pay, salary, compensation, benefits, perks, or any pay range. Those stay with the hiring team.",
     "When the script is done, thank them and stop. Do not start a new topic.",
     `The role is ${opts.title}.`,
     `The call must finish within ${minutes} minutes.`,
@@ -33,9 +35,7 @@ export function realtimeInstructions(opts: {
     !shortCall && script.rolePlay
       ? `Then run this live scenario in about two minutes. Stay in character only as needed: ${script.rolePlay}`
       : "",
-    script.payAvailabilityCheck
-      ? `Then check pay and availability: ${candidatePayCheck(script.payAvailabilityCheck)}`
-      : "Then ask their own expected monthly base, notice period, and weekly hours. Do not mention a pay range.",
+    `Then check availability: ${liveAvailabilityCheck({ workMode: opts.workMode, location: opts.location })}`,
     opts.candidateName ? `The candidate is ${opts.candidateName}.` : "",
   ];
   return parts.filter(Boolean).join(" ");

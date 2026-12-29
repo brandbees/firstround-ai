@@ -2,7 +2,6 @@ import { notFound, redirect } from "next/navigation";
 import { PoweredBy } from "@/components/powered-by";
 import { Wordmark } from "@/components/wordmark";
 import { Panel } from "@/components/ui/panel";
-import { ToastProvider } from "@/components/ui/toast";
 import {
   candidateInterviewDone,
   candidateReady,
@@ -153,7 +152,6 @@ export default async function ApplyPage({
   }
 
   return (
-    <ToastProvider>
       <div className="min-h-screen bg-bg text-text">
         <ApplyHeader />
 
@@ -245,6 +243,5 @@ export default async function ApplyPage({
         </main>
         <PoweredBy />
       </div>
-    </ToastProvider>
   );
 }

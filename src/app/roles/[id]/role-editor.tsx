@@ -83,11 +83,13 @@ export function RoleEditor({
   const [signals, setSignals] = useState(role.experienceSignals.join("\n"));
   const [redFlags, setRedFlags] = useState(role.redFlags.join("\n"));
   const [items, setItems] = useState(
-    role.interviewItems.length > 0 ? role.interviewItems.slice(0, 5) : [{ prompt: "", expectedAnswer: "" }],
+    role.interviewItems.length > 0 ? role.interviewItems.slice(0, 8) : [{ prompt: "", expectedAnswer: "" }],
   );
   const [categories, setCategories] = useState(role.rubricCategories);
   const [perks, setPerks] = useState(role.perks.join("\n"));
-  const [pending, setPending] = useState<"save" | "pack" | "open" | "close" | null>(null);
+  const [pending, setPending] = useState<"save" | "pack" | "open" | "close" | "questions" | "scoring" | null>(
+    null,
+  );
   const { toast } = useToast();
   const [tab, setTab] = useState(asRoleTab(initialTab));
 
@@ -98,7 +100,7 @@ export function RoleEditor({
     setMustHaves(role.mustHaves.join("\n"));
     setSignals(role.experienceSignals.join("\n"));
     setRedFlags(role.redFlags.join("\n"));
-    setItems(role.interviewItems.length > 0 ? role.interviewItems.slice(0, 5) : [{ prompt: "", expectedAnswer: "" }]);
+    setItems(role.interviewItems.length > 0 ? role.interviewItems.slice(0, 8) : [{ prompt: "", expectedAnswer: "" }]);
     setCategories(role.rubricCategories);
     setPerks(role.perks.join("\n"));
   }, [role]);
@@ -111,6 +113,24 @@ export function RoleEditor({
 
   const weightTotal = categories.reduce((sum, item) => sum + (Number.isFinite(item.weight) ? item.weight : 0), 0);
 
+  function addQuestion() {
+    if (items.length >= 8) {
+      toast("Interview can have up to 8 questions", "error");
+      return;
+    }
+    setItems((prev) => [...prev, { prompt: "", expectedAnswer: "" }]);
+    toast("Question added");
+  }
+
+  function removeQuestion(index: number) {
+    if (items.length <= 1) {
+      toast("Keep at least one question", "error");
+      return;
+    }
+    setItems((prev) => prev.filter((_, slot) => slot !== index));
+    toast("Question removed");
+  }
+
   function addCategory() {
     if (categories.length >= 8) {
       toast("Scoring can have up to 8 categories", "error");
@@ -122,6 +142,7 @@ export function RoleEditor({
       return;
     }
     setCategories((prev) => [...prev, { name: "", weight: Math.min(10, remaining), whatGoodLooksLike: "" }]);
+    toast("Scoring category added");
   }
 
   function setCategoryWeight(index: number, raw: number) {
@@ -137,31 +158,21 @@ export function RoleEditor({
   }
 
   function removeCategory(index: number) {
-    if (categories.length <= 1) return;
+    if (categories.length <= 1) {
+      toast("Keep at least one scoring category", "error");
+      return;
+    }
     setCategories((prev) => prev.filter((_, slot) => slot !== index));
+    toast("Scoring category removed");
   }
 
-  async function save() {
-    const namedCategories = categories
-      .map((item) => ({
-        name: item.name.trim(),
-        weight: Number.isFinite(item.weight) ? item.weight : 0,
-        whatGoodLooksLike: item.whatGoodLooksLike.trim(),
-      }))
-      .filter((item) => item.name || item.whatGoodLooksLike);
-    if (namedCategories.some((item) => !item.name)) {
-      toast("Name each scoring category", "error");
-      return false;
-    }
-    if (namedCategories.reduce((sum, item) => sum + item.weight, 0) > 100) {
-      toast("Weight total cannot go above 100", "error");
-      return false;
-    }
+  async function saveJd() {
     setPending("save");
     const res = await fetch(`/api/roles/${draft.id}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
+        section: "jd",
         title: draft.title,
         workMode: draft.workMode,
         location: draft.location,
@@ -169,18 +180,7 @@ export function RoleEditor({
         stack: lines(stack),
         experience: draft.experience,
         mustHaves: lines(mustHaves),
-        experienceSignals: lines(signals),
         redFlags: lines(redFlags),
-        interviewQuestions: items
-          .slice(0, 5)
-          .map((item) => ({
-            prompt: item.prompt.trim(),
-            expectedAnswer: item.expectedAnswer.trim(),
-          }))
-          .filter((item) => item.prompt),
-        rolePlay: draft.rolePlay,
-        payAvailabilityCheck: draft.payAvailabilityCheck,
-        rubricCategories: namedCategories,
         currency: draft.currency,
         baseMin: Number(draft.baseMin),
         baseMax: Number(draft.baseMax),
@@ -199,8 +199,81 @@ export function RoleEditor({
     return true;
   }
 
+  async function saveQuestions() {
+    const questions = items
+      .map((item) => ({
+        prompt: item.prompt.trim(),
+        expectedAnswer: item.expectedAnswer.trim(),
+      }))
+      .filter((item) => item.prompt);
+    if (questions.length < 1) {
+      toast("Add at least one question", "error");
+      return false;
+    }
+    setPending("questions");
+    const res = await fetch(`/api/roles/${draft.id}/questions`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        interviewQuestions: questions,
+        rolePlay: draft.rolePlay,
+        payAvailabilityCheck: draft.payAvailabilityCheck,
+      }),
+    });
+    const body = (await res.json().catch(() => null)) as {
+      error?: string;
+      questions?: InterviewQuestion[];
+    } | null;
+    setPending(null);
+    if (!res.ok) {
+      toast(body?.error ?? "Could not save questions", "error");
+      return false;
+    }
+    if (body?.questions?.length) setItems(body.questions);
+    toast("Questions saved. Expected answers updated.");
+    router.refresh();
+    return true;
+  }
+
+  async function saveScoring() {
+    const namedCategories = categories
+      .map((item) => ({
+        name: item.name.trim(),
+        weight: Number.isFinite(item.weight) ? item.weight : 0,
+        whatGoodLooksLike: item.whatGoodLooksLike.trim(),
+      }))
+      .filter((item) => item.name || item.whatGoodLooksLike);
+    if (namedCategories.length < 1 || namedCategories.some((item) => !item.name)) {
+      toast("Name each scoring category", "error");
+      return false;
+    }
+    if (namedCategories.reduce((sum, item) => sum + item.weight, 0) > 100) {
+      toast("Weight total cannot go above 100", "error");
+      return false;
+    }
+    setPending("scoring");
+    const res = await fetch(`/api/roles/${draft.id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        section: "scoring",
+        experienceSignals: lines(signals),
+        rubricCategories: namedCategories,
+      }),
+    });
+    const body = (await res.json().catch(() => null)) as { error?: string } | null;
+    setPending(null);
+    if (!res.ok) {
+      toast(body?.error ?? "Could not save scoring", "error");
+      return false;
+    }
+    toast("Scoring saved");
+    router.refresh();
+    return true;
+  }
+
   async function buildPack() {
-    const saved = await save();
+    const saved = await saveJd();
     if (!saved) return;
     setPending("pack");
     const res = await fetch(`/api/roles/${draft.id}/interview-pack`, { method: "POST" });
@@ -211,12 +284,23 @@ export function RoleEditor({
       return;
     }
     toast("Questions and scoring ready");
+    selectTab("questions");
     router.refresh();
   }
 
   async function openRole() {
-    const saved = await save();
-    if (!saved) return;
+    if (tab === "jd") {
+      const saved = await saveJd();
+      if (!saved) return;
+    }
+    if (tab === "questions" && draft.hasPack) {
+      const saved = await saveQuestions();
+      if (!saved) return;
+    }
+    if (tab === "scoring" && draft.hasPack) {
+      const saved = await saveScoring();
+      if (!saved) return;
+    }
     setPending("open");
     const res = await fetch(`/api/roles/${draft.id}/open`, { method: "POST" });
     const body = (await res.json().catch(() => null)) as { error?: string } | null;
@@ -226,7 +310,7 @@ export function RoleEditor({
       return;
     }
     toast("Role opened");
-    router.refresh();
+    router.push("/");
   }
 
   async function closeRole() {
@@ -239,7 +323,7 @@ export function RoleEditor({
       return;
     }
     toast("Role closed");
-    router.refresh();
+    router.push("/");
   }
 
   return (
@@ -415,13 +499,23 @@ export function RoleEditor({
                 <div>
                   <h2 className="text-[24px] font-semibold leading-8">Interview questions</h2>
                   <p className="mt-1 text-[16px] leading-6 text-secondary">
-                    Five questions, asked in this order.
+                    Add or remove questions. Saving updates the expected answers.
                   </p>
                 </div>
-                <p className="text-[16px] leading-6 text-secondary">{Math.min(items.length, 5)} of 5</p>
+                <div className="flex items-center gap-3">
+                  <p className="text-[16px] leading-6 text-secondary">{items.length} of 8</p>
+                  <Button
+                    variant="secondary"
+                    className="h-10 px-4 text-[16px]"
+                    disabled={items.length >= 8 || pending !== null}
+                    onClick={addQuestion}
+                  >
+                    Add question
+                  </Button>
+                </div>
               </div>
               <ol className="mt-6 divide-y divide-border">
-                {items.slice(0, 5).map((item, index) => (
+                {items.map((item, index) => (
                   <li key={`q-${index}`} className="grid gap-4 py-5 first:pt-0 last:pb-0 md:grid-cols-[40px_minmax(0,1fr)]">
                     <span className="flex h-10 w-10 items-center justify-center rounded-md border border-border bg-bg text-[16px] font-medium leading-6 tabular-nums">
                       {index + 1}
@@ -455,6 +549,16 @@ export function RoleEditor({
                           }
                         />
                       </label>
+                      <div>
+                        <button
+                          type="button"
+                          disabled={items.length <= 1 || pending !== null}
+                          onClick={() => removeQuestion(index)}
+                          className="h-10 cursor-pointer rounded-lg border border-border px-4 text-[16px] leading-6 hover:bg-bg disabled:cursor-not-allowed disabled:opacity-50"
+                        >
+                          Remove
+                        </button>
+                      </div>
                     </div>
                   </li>
                 ))}
@@ -463,7 +567,7 @@ export function RoleEditor({
             <Panel className="p-6">
               <h2 className="text-[24px] font-semibold leading-8">After the questions</h2>
               <p className="mt-1 text-[16px] leading-6 text-secondary">
-                These sit outside the five questions.
+                These sit outside the role questions. Pay and perks stay with the hiring team.
               </p>
               <div className="mt-6 grid gap-5">
                 <label className="flex flex-col gap-2 text-[16px] font-medium leading-6">
@@ -481,7 +585,9 @@ export function RoleEditor({
                 </label>
                 <label className="flex flex-col gap-2 text-[16px] font-medium leading-6">
                   Pay and availability
-                  <span className="font-normal text-secondary">Asked at the end of the call.</span>
+                  <span className="font-normal text-secondary">
+                    For the hiring team. The live call does not discuss pay, perks, or a pay range.
+                  </span>
                   <Textarea
                     className="min-h-20"
                     value={draft.payAvailabilityCheck}
@@ -600,32 +706,60 @@ export function RoleEditor({
       ) : null}
 
       <div className="mt-8 flex flex-wrap items-center gap-4">
-        <Button disabled={pending !== null} onClick={() => void save()}>
-          {pending === "save" ? (
-            <>
-              <Spinner className="mr-2" />
-              Saving
-            </>
-          ) : (
-            "Save JD"
-          )}
-        </Button>
-        <Button
-          variant="secondary"
-          disabled={pending !== null}
-          onClick={() => void buildPack()}
-        >
-          {pending === "pack" ? (
-            <>
-              <Spinner className="mr-2" />
-              Building questions
-            </>
-          ) : draft.hasPack ? (
-            "Rebuild questions and scoring"
-          ) : (
-            "Build questions and scoring"
-          )}
-        </Button>
+        {tab === "jd" ? (
+          <>
+            <Button disabled={pending !== null} onClick={() => void saveJd()}>
+              {pending === "save" ? (
+                <>
+                  <Spinner className="mr-2" />
+                  Saving
+                </>
+              ) : (
+                "Save JD"
+              )}
+            </Button>
+            <Button
+              variant="secondary"
+              disabled={pending !== null}
+              onClick={() => void buildPack()}
+            >
+              {pending === "pack" ? (
+                <>
+                  <Spinner className="mr-2" />
+                  Building questions
+                </>
+              ) : draft.hasPack ? (
+                "Rebuild questions and scoring"
+              ) : (
+                "Build questions and scoring"
+              )}
+            </Button>
+          </>
+        ) : null}
+        {tab === "questions" && draft.hasPack ? (
+          <Button disabled={pending !== null} onClick={() => void saveQuestions()}>
+            {pending === "questions" ? (
+              <>
+                <Spinner className="mr-2" />
+                Saving questions
+              </>
+            ) : (
+              "Save questions"
+            )}
+          </Button>
+        ) : null}
+        {tab === "scoring" && draft.hasPack ? (
+          <Button disabled={pending !== null} onClick={() => void saveScoring()}>
+            {pending === "scoring" ? (
+              <>
+                <Spinner className="mr-2" />
+                Saving scoring
+              </>
+            ) : (
+              "Save scoring"
+            )}
+          </Button>
+        ) : null}
         {draft.status !== "open" ? (
           <Button
             variant="secondary"

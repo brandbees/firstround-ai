@@ -47,6 +47,7 @@ export function BuilderForm() {
       toast(body?.error ?? "Could not draft the JD", "error");
       return;
     }
+    toast("JD drafted");
     router.push(`/roles/${body.role.id}`);
     router.refresh();
   }

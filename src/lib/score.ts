@@ -1,6 +1,6 @@
 import { chatCostUsd } from "@/lib/cost";
 import { listedCallCost } from "@/lib/cost-display";
-import { candidatePayCheck } from "@/lib/pay-check";
+import { isPayFlag } from "@/lib/pay-check";
 import { englishCaption } from "@/lib/english-caption";
 import { completeJsonWithUsage } from "@/lib/openai-json";
 import { prisma } from "@/lib/prisma";
@@ -133,10 +133,7 @@ function dealbreakerCap(total: number, flags: string[], spoken: string) {
   const locationMiss =
     /(hybrid|lahore|onsite|on-site|work mode|location)/.test(blob) &&
     /(only work fully remote|remote only|does not work|unwilling|refus|cannot work|can't work|not able)/.test(blob);
-  const payMiss =
-    /(salary|pay|pkr|compensation|base)/.test(blob) &&
-    /(above|outside|far |900,?000|does not fit|too high)/.test(blob);
-  if (locationMiss || payMiss) return Math.min(total, 39);
+  if (locationMiss) return Math.min(total, 39);
   return total;
 }
 
@@ -155,7 +152,7 @@ export async function scoreInterview(sessionId: string) {
     include: {
       candidate: true,
       cost: true,
-      role: { include: { idealProfile: true, compBenchmark: true } },
+      role: { include: { idealProfile: true } },
     },
   });
   if (!session) throw new Error("Interview session not found");
@@ -204,11 +201,11 @@ export async function scoreInterview(sessionId: string) {
         "Use the transcript first. Use the CV only as supporting evidence.",
         "Return a 0-100 total. Score each rubric category 0-100. Weights come from the rubric.",
         "Every highlight quote must be copied exactly from the candidate's spoken words. Do not invent quotes.",
-        "Red flags must be specific: missing must-haves, dealbreakers, empty answers, pay or location mismatch.",
+        "Red flags must be specific: missing must-haves, dealbreakers, empty answers, or location mismatch.",
         "Do not reward the interviewer's questions. Vague, generic, or 'I can do anything' answers score low.",
-        "Specific examples, ownership, and a completed pay/availability check score higher.",
-        "Judge pay from the candidate's own stated expectation. Do not penalize them for not confirming a range the interviewer mentioned.",
-        "If their stated pay is far outside the role's listed range, or the candidate refuses the required location or work mode, add a red flag. That is a dealbreaker: totalScore must be 39 or lower even if the skill answers are decent.",
+        "Specific examples, ownership, and a completed availability check score higher.",
+        "Do not score, flag, or cap the total for pay, salary, compensation, benefits, perks, or a listed pay range. Those stay with the hiring team.",
+        "If the candidate refuses the required location or work mode, add a red flag. That is a dealbreaker: totalScore must be 39 or lower even if the skill answers are decent.",
         "If the transcript is thin or cut off, say so and keep the score conservative.",
         "If the candidate never spoke, totalScore must be 0.",
       ].join(" "),
@@ -221,12 +218,7 @@ export async function scoreInterview(sessionId: string) {
           redFlags: asStringList(session.role.idealProfile?.redFlagsJson),
           rubric,
           expectedAnswers: script.items,
-          payAvailabilityCheck: candidatePayCheck(script.payAvailabilityCheck),
-          pay: {
-            currency: session.role.compBenchmark?.currency ?? "PKR",
-            baseMin: session.role.compBenchmark?.baseMin ?? null,
-            baseMax: session.role.compBenchmark?.baseMax ?? null,
-          },
+          availabilityCheck: "Ask notice period and weekly hours. Do not use pay, salary, perks, or a pay range.",
         },
         candidate: {
           name: session.candidate.name,
@@ -256,7 +248,10 @@ export async function scoreInterview(sessionId: string) {
     const scoringCostUsd = chatCostUsd(result.usage);
     const apiCostUsd =
       callCostUsd == null ? null : Number((callCostUsd + scoringCostUsd).toFixed(6));
-    const flags = (result.data.redFlags ?? []).map((item) => String(item).slice(0, 220)).slice(0, 8);
+    const flags = (result.data.redFlags ?? [])
+      .map((item) => String(item).slice(0, 220))
+      .filter((item) => !isPayFlag(item))
+      .slice(0, 8);
     const rawTotal = spoken ? weightedTotal(categoryScores) || clampScore(result.data.totalScore) : 0;
     const totalScore = dealbreakerCap(rawTotal, flags, spoken);
     const highlights: ScoreHighlights = {

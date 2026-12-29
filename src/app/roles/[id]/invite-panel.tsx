@@ -56,7 +56,9 @@ export function InvitePanel({
     } | null;
     setPending(false);
     if (!response.ok || !body?.inviteUrl) {
-      setError(body?.error ?? "Could not create that invite");
+      const message = body?.error ?? "Could not create that invite";
+      setError(message);
+      toast(message, "error");
       return;
     }
     setName("");

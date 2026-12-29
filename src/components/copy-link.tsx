@@ -2,9 +2,11 @@
 
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
+import { useToast } from "@/components/ui/toast";
 
 export function CopyLink({ url, label = "Copy invite link" }: { url: string; label?: string }) {
   const [copied, setCopied] = useState(false);
+  const { toast } = useToast();
 
   return (
     <Button
@@ -22,13 +24,18 @@ export function CopyLink({ url, label = "Copy invite link" }: { url: string; lab
           area.remove();
         };
 
-        if (navigator.clipboard?.writeText) {
-          void navigator.clipboard.writeText(url).catch(fallback);
-        } else {
+        try {
+          if (navigator.clipboard?.writeText) {
+            void navigator.clipboard.writeText(url).catch(fallback);
+          } else {
+            fallback();
+          }
+        } catch {
           fallback();
         }
 
         setCopied(true);
+        toast("Invite link copied");
         window.setTimeout(() => setCopied(false), 2000);
       }}
     >

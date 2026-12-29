@@ -118,6 +118,8 @@ export async function POST(request: Request) {
       candidateName: candidate.name,
       scriptJson: candidate.role.idealProfile?.interviewScriptJson,
       capSeconds: interviewCapSeconds(),
+      workMode: candidate.role.workMode,
+      location: candidate.role.location,
     });
   } else if (manager?.user?.id) {
     const role =
@@ -150,6 +152,8 @@ export async function POST(request: Request) {
       title: role.title,
       scriptJson: role.idealProfile?.interviewScriptJson,
       capSeconds: interviewCapSeconds(),
+      workMode: role.workMode,
+      location: role.location,
     });
   } else {
     return NextResponse.json({ error: "Start from the invite link" }, { status: 401 });

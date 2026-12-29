@@ -1,10 +1,8 @@
 import { Wordmark } from "@/components/wordmark";
-import { ToastProvider } from "@/components/ui/toast";
 import { LoginForm } from "./login-form";
 
 export default function LoginPage() {
   return (
-    <ToastProvider>
       <main className="flex min-h-screen items-center justify-center bg-bg px-4 py-10">
         <div className="w-full max-w-[420px]">
           <div className="mb-8 text-center">
@@ -22,6 +20,5 @@ export default function LoginPage() {
           </p>
         </div>
       </main>
-    </ToastProvider>
   );
 }

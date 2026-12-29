@@ -40,7 +40,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
     setItems((prev) => [...prev.slice(-2), { id, message, tone }]);
     window.setTimeout(() => {
       setItems((prev) => prev.filter((item) => item.id !== id));
-    }, 3200);
+    }, 4500);
   }, []);
 
   const confirm = useCallback((message: string) => {
@@ -65,7 +65,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   return (
     <ToastContext.Provider value={value}>
       {children}
-      <div className="pointer-events-none fixed right-4 bottom-4 z-50 flex w-[min(100%-2rem,360px)] flex-col gap-2">
+      <div className="pointer-events-none fixed right-4 bottom-4 z-[80] flex w-[min(100%-2rem,360px)] flex-col gap-2">
         {confirmState ? (
           <div
             role="alertdialog"
