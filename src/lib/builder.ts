@@ -942,6 +942,26 @@ export async function refreshExpectedAnswers(input: {
   mustHaves: string[];
   questions: { prompt: string; expectedAnswer: string }[];
 }) {
+  let answers = await expectedAnswerPass(input);
+  if (answers.some((answer) => !usableExpectedAnswer(answer))) {
+    answers = await expectedAnswerPass(input);
+  }
+  const next = input.questions.map((item, index) => ({
+    prompt: item.prompt,
+    expectedAnswer: cleanExpectedAnswer(answers[index] ?? "", item.expectedAnswer),
+  }));
+  if (next.some((item) => !usableExpectedAnswer(item.expectedAnswer))) {
+    throw new Error("Expected answers were incomplete");
+  }
+  return next;
+}
+
+async function expectedAnswerPass(input: {
+  title: string;
+  duties: string[];
+  mustHaves: string[];
+  questions: { prompt: string; expectedAnswer: string }[];
+}) {
   const raw = await completeJson<{ answers: string[] }>({
     name: "expected_answers",
     schema: {
@@ -959,14 +979,27 @@ export async function refreshExpectedAnswers(input: {
     },
     instructions: [
       "Write the expected passing answer for each interview question, in the same order.",
+      "Return plain sentences only. Do not return JSON, markdown, braces, or schema notes.",
       "Use only this saved JD. Do not mention pay, salary, compensation, perks, or a pay range.",
       "Each answer should say what a strong candidate would cover.",
     ].join(" "),
     input: JSON.stringify(input),
   });
   const answers = Array.isArray(raw.answers) ? raw.answers : [];
-  return input.questions.map((item, index) => ({
-    prompt: item.prompt,
-    expectedAnswer: String(answers[index] ?? item.expectedAnswer).trim().slice(0, 400),
-  }));
+  return input.questions.map((_, index) => String(answers[index] ?? "").trim().slice(0, 400));
+}
+
+function usableExpectedAnswer(value: string) {
+  const text = value.trim();
+  if (text.length < 24 || text.length > 400) return false;
+  if (/[{}\[\]`]/.test(text)) return false;
+  if (/oops|ensure json|json schema|final only schema|as an ai/i.test(text)) return false;
+  return /[a-z]{3,}/i.test(text);
+}
+
+function cleanExpectedAnswer(candidate: string, fallback: string) {
+  const next = candidate.trim().slice(0, 400);
+  if (usableExpectedAnswer(next)) return next;
+  const previous = fallback.trim().slice(0, 400);
+  return usableExpectedAnswer(previous) ? previous : next;
 }

@@ -17,7 +17,14 @@ export function audioFileName(sessionId: string, mimeType: string) {
 export async function saveInterviewAudio(sessionId: string, mimeType: string, bytes: Buffer) {
   await mkdir(AUDIO_DIR, { recursive: true });
   const fileName = audioFileName(sessionId, mimeType);
-  await writeFile(path.join(AUDIO_DIR, fileName), bytes);
+  const filePath = path.join(AUDIO_DIR, fileName);
+  try {
+    const existing = await readFile(filePath);
+    if (existing.length > bytes.length) return `audio/${fileName}`;
+  } catch {
+    // First save for this session.
+  }
+  await writeFile(filePath, bytes);
   return `audio/${fileName}`;
 }
 

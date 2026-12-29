@@ -554,6 +554,11 @@ export function RoleEditor({
                       {fitWarning(items.length, draft.interviewMinutes)}
                     </p>
                   ) : null}
+                  {items.length >= QUESTION_SAFETY_MAX ? (
+                    <p className="mt-2 text-[16px] leading-6 text-secondary">
+                      Interview can have up to 20 questions.
+                    </p>
+                  ) : null}
                 </div>
                 <div className="flex items-center gap-3">
                   <p className="text-[16px] leading-6 text-secondary">
@@ -563,7 +568,7 @@ export function RoleEditor({
                   <Button
                     variant="secondary"
                     className="h-10 px-4 text-[16px]"
-                    disabled={items.length >= QUESTION_SAFETY_MAX || pending !== null}
+                    disabled={pending !== null}
                     onClick={addQuestion}
                   >
                     Add question

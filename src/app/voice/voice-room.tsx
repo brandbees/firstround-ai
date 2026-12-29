@@ -75,6 +75,9 @@ export function VoiceRoom({
   const speechWaitTimerRef = useRef<number | null>(null);
   const persistTimerRef = useRef<number | null>(null);
   const persistTickRef = useRef<number | null>(null);
+  const audioUploadRef = useRef(Promise.resolve());
+  const audioUploadBusyRef = useRef(false);
+  const lastAudioBytesRef = useRef(0);
 
   const remaining = Math.max(liveCap - elapsed, 0);
   const liveCost = useMemo(() => costUsd("gpt-realtime-2.1-mini", usageRef.current), [lines, elapsed]);
@@ -107,6 +110,7 @@ export function VoiceRoom({
       if (document.visibilityState === "hidden") flushLiveProgress();
     };
     persistTickRef.current = window.setInterval(() => {
+      void mixRef.current?.resume().catch(() => undefined);
       void persistProgress();
       void uploadAudioSnapshot();
     }, 4000);
@@ -279,19 +283,36 @@ export function VoiceRoom({
   }
 
   async function postAudio(sessionId: string, blob: Blob, keepalive = false) {
-    const form = new FormData();
-    form.set("sessionId", sessionId);
-    form.set("audio", blob, `call.${blob.type.includes("mp4") ? "m4a" : "webm"}`);
-    for (let attempt = 0; attempt < 3; attempt += 1) {
-      try {
-        const response = await fetch("/api/realtime/audio", { method: "POST", body: form, keepalive });
-        if (response.ok) return true;
-      } catch {
-        // Retry below.
+    const send = async () => {
+      const form = new FormData();
+      form.set("sessionId", sessionId);
+      form.set("audio", blob, `call.${blob.type.includes("mp4") ? "m4a" : "webm"}`);
+      const useKeepalive = keepalive && blob.size < 60000;
+      for (let attempt = 0; attempt < 3; attempt += 1) {
+        try {
+          const response = await fetch("/api/realtime/audio", {
+            method: "POST",
+            body: form,
+            keepalive: useKeepalive,
+          });
+          if (response.ok) {
+            lastAudioBytesRef.current = Math.max(lastAudioBytesRef.current, blob.size);
+            return true;
+          }
+        } catch {
+          // Retry below.
+        }
+        await new Promise((resolve) => window.setTimeout(resolve, 350 * (attempt + 1)));
       }
-      await new Promise((resolve) => window.setTimeout(resolve, 350 * (attempt + 1)));
-    }
-    return false;
+      return false;
+    };
+
+    const run = audioUploadRef.current.then(send, send);
+    audioUploadRef.current = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    return run;
   }
 
   async function checkMic() {
@@ -333,13 +354,17 @@ export function VoiceRoom({
     const sessionId = sessionIdRef.current;
     const recorder = recorderRef.current;
     if (!sessionId || endingRef.current || !recorder || recorder.state === "inactive") return;
-    if (recorder.state === "recording") recorder.requestData();
-    await new Promise((resolve) => window.setTimeout(resolve, 80));
+    if (audioUploadBusyRef.current) return;
     if (!chunksRef.current.length) return;
     const type = recorder.mimeType || "audio/webm";
     const blob = new Blob(chunksRef.current, { type });
-    if (!blob.size) return;
-    await postAudio(sessionId, blob, keepalive);
+    if (!blob.size || blob.size <= lastAudioBytesRef.current) return;
+    audioUploadBusyRef.current = true;
+    try {
+      await postAudio(sessionId, blob, keepalive);
+    } finally {
+      audioUploadBusyRef.current = false;
+    }
   }
 
   function flushLiveProgress() {
@@ -451,6 +476,9 @@ export function VoiceRoom({
     abortRef.current = false;
     connectedRef.current = false;
     clockStartedRef.current = false;
+    lastAudioBytesRef.current = 0;
+    audioUploadBusyRef.current = false;
+    audioUploadRef.current = Promise.resolve();
     setConnected(false);
     connectStartedRef.current = Date.now();
     connectMsRef.current = null;
@@ -635,6 +663,7 @@ export function VoiceRoom({
       return;
     }
 
+    await audioUploadRef.current.catch(() => undefined);
     const blob = await stopRecorder();
     stopMedia();
     if (blob) {

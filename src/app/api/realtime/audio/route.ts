@@ -4,8 +4,28 @@ import { stampInterviewAudioDuration } from "@/lib/audio-duration";
 import { canAccessInterview } from "@/lib/interview-access";
 import { prisma } from "@/lib/prisma";
 
+export const maxDuration = 60;
+
 const MAX_BYTES = 20 * 1024 * 1024;
 const ALLOWED = ["audio/webm", "audio/mp4", "audio/ogg", "audio/wav", "audio/mpeg", "audio/x-m4a"];
+const writes = new Map<string, Promise<void>>();
+
+async function withAudioLock<T>(sessionId: string, work: () => Promise<T>) {
+  const previous = writes.get(sessionId) ?? Promise.resolve();
+  let release: () => void = () => undefined;
+  const current = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const chained = previous.then(() => current).catch(() => current);
+  writes.set(sessionId, chained);
+  await previous.catch(() => undefined);
+  try {
+    return await work();
+  } finally {
+    release();
+    if (writes.get(sessionId) === chained) writes.delete(sessionId);
+  }
+}
 
 export async function POST(request: Request) {
   const form = await request.formData();
@@ -32,24 +52,28 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Interview session not found" }, { status: 404 });
   }
 
-  const audioUrl = await saveInterviewAudio(sessionId, mimeType, Buffer.from(await file.arrayBuffer()));
-  await prisma.interviewSession.update({
-    where: { id: sessionId },
-    data: { audioUrl },
-  });
-  const latest = await prisma.interviewSession.findUnique({
-    where: { id: sessionId },
-    select: { durationSec: true, status: true },
-  });
-  if (latest?.durationSec && latest.status !== "in_progress") {
-    await stampInterviewAudioDuration(audioUrl, latest.durationSec).catch(() => undefined);
-  }
-  await prisma.interviewEvent.create({
-    data: {
-      sessionId,
-      type: "audio_saved",
-      payloadJson: { audioUrl, bytes: file.size, mimeType },
-    },
+  const bytes = Buffer.from(await file.arrayBuffer());
+  const audioUrl = await withAudioLock(sessionId, async () => {
+    const saved = await saveInterviewAudio(sessionId, mimeType, bytes);
+    await prisma.interviewSession.update({
+      where: { id: sessionId },
+      data: { audioUrl: saved },
+    });
+    const latest = await prisma.interviewSession.findUnique({
+      where: { id: sessionId },
+      select: { durationSec: true, status: true },
+    });
+    if (latest?.durationSec && latest.status !== "in_progress") {
+      await stampInterviewAudioDuration(saved, latest.durationSec).catch(() => undefined);
+    }
+    await prisma.interviewEvent.create({
+      data: {
+        sessionId,
+        type: "audio_saved",
+        payloadJson: { audioUrl: saved, bytes: file.size, mimeType },
+      },
+    });
+    return saved;
   });
 
   return NextResponse.json({ ok: true, audioUrl });
