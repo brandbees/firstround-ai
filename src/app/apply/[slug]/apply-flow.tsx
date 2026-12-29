@@ -1,10 +1,12 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Panel } from "@/components/ui/panel";
 import { Spinner } from "@/components/ui/spinner";
 import { useToast } from "@/components/ui/toast";
+import { ApplyGuide, ApplySteps, type ApplyStepId } from "../apply-steps";
 
 type Me = {
   name: string;
@@ -48,6 +50,9 @@ export function ApplyFlow({
   linkedinNotice,
   initialCandidate,
   initialPrefill,
+  minutesLabel,
+  heading,
+  aside,
 }: {
   slug: string;
   inviteToken: string | null;
@@ -55,6 +60,9 @@ export function ApplyFlow({
   linkedinNotice: string | null;
   initialCandidate: Me | null;
   initialPrefill: { name: string; email: string; linkedinUrl: string } | null;
+  minutesLabel: string;
+  heading?: ReactNode;
+  aside?: ReactNode;
 }) {
   const { toast } = useToast();
   const timezone = useMemo(
@@ -210,8 +218,19 @@ export function ApplyFlow({
     );
   }
 
+  const currentStep: ApplyStepId =
+    step === "details" ? "details" : step === "upload" ? "pdf" : "start";
+
   return (
-    <div className="relative">
+    <div>
+      <ApplySteps current={currentStep} />
+      {heading ? <div className="mt-8">{heading}</div> : null}
+      <div className="mt-6">
+        <ApplyGuide minutesLabel={minutesLabel} />
+      </div>
+
+      <div className="mt-6 grid items-start gap-6 lg:grid-cols-[400px_minmax(0,1fr)]">
+        <Panel className="relative p-6 lg:sticky lg:top-8">
       {pending ? (
         <div className="absolute inset-0 z-10 flex items-center justify-center rounded-xl bg-surface/80">
           <Spinner />
@@ -345,16 +364,18 @@ export function ApplyFlow({
       {step === "ready" ? (
         me?.completed ? (
           <div className="flex flex-col gap-5">
-            <h2 className="text-[24px] font-semibold leading-8">Screening complete</h2>
+            <h2 className="text-[24px] font-semibold leading-8">Interview complete</h2>
             <p className="text-[18px] leading-7 text-secondary">
-              Thank you. Your first-round voice screen is finished. You can close this tab.
+              Your interview is complete. Our team will review it and contact you by email about next
+              steps.
             </p>
           </div>
         ) : (
           <div className="flex flex-col gap-5">
             <h2 className="text-[24px] font-semibold leading-8">Ready when you are</h2>
             <p className="text-[18px] leading-7 text-secondary">
-              Your PDF is saved. Start the voice screen now, or book a later time.
+              Your PDF is saved. Start the voice screen now, or book a later time. The call is{" "}
+              {minutesLabel}. Answer on the point.
             </p>
             {me?.schedule ? (
               <p className="rounded-lg border border-border bg-bg px-4 py-3 text-[16px] leading-6">
@@ -425,6 +446,9 @@ export function ApplyFlow({
           </button>
         </form>
       ) : null}
+        </Panel>
+        {aside}
+      </div>
     </div>
   );
 }

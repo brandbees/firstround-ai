@@ -42,21 +42,26 @@ export async function loadApplyCandidate(slug: string, inviteToken?: string | nu
   if (!role) return null;
 
   const token = inviteToken?.trim() || "";
-  if (token) {
-    const invited = await candidateFromInvite(role.id, slug, token);
-    return { role, candidate: invited, inviteInvalid: !invited };
-  }
+  if (!token) return { role, candidate: null, inviteInvalid: false };
+
+  const invited = await candidateFromInvite(role.id, slug, token);
+  return { role, candidate: invited, inviteInvalid: !invited };
+}
+
+export async function loadApplySessionCandidate(slug: string) {
+  const role = await loadOpenRole(slug);
+  if (!role) return null;
 
   const session = await readApplySession(slug);
-  if (!session) return { role, candidate: null, inviteInvalid: false };
+  if (!session) return { role, candidate: null };
   const candidate = await prisma.candidate.findFirst({
     where: { id: session.candidateId, roleId: role.id },
     include: candidateInclude,
   });
   if (!candidate || !inviteIsActive(candidate)) {
-    return { role, candidate: null, inviteInvalid: false };
+    return { role, candidate: null };
   }
-  return { role, candidate, inviteInvalid: false };
+  return { role, candidate };
 }
 
 export async function loadCandidateForRole(roleId: string, candidateId: string) {

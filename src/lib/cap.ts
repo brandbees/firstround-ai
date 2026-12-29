@@ -3,6 +3,7 @@ import { normalizeInterviewMinutes } from "@/lib/interview-plan";
 const DEFAULT_CAP_SECONDS = 1800;
 const MIN_CAP_SECONDS = 30;
 const MAX_CAP_SECONDS = 1800;
+export const INTERVIEW_BONUS_SECONDS = 180;
 
 export function interviewCapSeconds() {
   const raw = Number(process.env.INTERVIEW_CAP_SECONDS);
@@ -14,12 +15,17 @@ export function plannedCallSeconds(interviewMinutes: unknown) {
   return Math.min(normalizeInterviewMinutes(interviewMinutes) * 60, interviewCapSeconds());
 }
 
+export function bonusCallSeconds(plannedSeconds: number) {
+  return plannedSeconds + INTERVIEW_BONUS_SECONDS;
+}
+
 export function sessionCallSeconds(
   session: { capSeconds?: number | null },
   interviewMinutes?: unknown,
 ) {
+  const ceiling = interviewCapSeconds() + INTERVIEW_BONUS_SECONDS;
   if (session.capSeconds && session.capSeconds > 0) {
-    return Math.min(session.capSeconds, interviewCapSeconds());
+    return Math.min(session.capSeconds, ceiling);
   }
   return plannedCallSeconds(interviewMinutes);
 }

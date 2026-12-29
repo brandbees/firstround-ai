@@ -36,26 +36,6 @@ const notes = [
   },
 ];
 
-function callSteps(capLabel: string) {
-  return [
-    {
-      n: "1",
-      title: "Consent and PDF",
-      body: "Share your name, agree to recording, then upload a PDF.",
-    },
-    {
-      n: "2",
-      title: "Start now or book",
-      body: "Open the live room immediately, or pick a later time.",
-    },
-    {
-      n: "3",
-      title: `${capLabel}, then stop`,
-      body: "The call ends when time is up. You do not need to hang up.",
-    },
-  ];
-}
-
 function firstParam(value: string | string[] | undefined) {
   return Array.isArray(value) ? value[0] ?? "" : value ?? "";
 }
@@ -152,96 +132,81 @@ export default async function ApplyPage({
   }
 
   return (
-      <div className="min-h-screen bg-bg text-text">
-        <ApplyHeader />
+    <div className="min-h-screen bg-bg text-text">
+      <ApplyHeader />
 
-        <main className="mx-auto w-full px-4 py-8 md:px-8 md:py-12">
-          <h1 className="text-[36px] font-semibold leading-[44px] md:text-[44px] md:leading-[52px]">
-            {role.title}
-          </h1>
-          <p className="mt-3 flex flex-col gap-1 text-[18px] leading-7 sm:flex-row sm:flex-wrap sm:items-center sm:gap-x-3">
-            <span>{locationLine}</span>
-            <span className="hidden text-border sm:inline" aria-hidden>
-              |
-            </span>
-            <span className="whitespace-nowrap">Voice screen · {capLabel}</span>
-          </p>
-
-          <div className="mt-8 grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_400px]">
-            <Panel className="p-6 md:p-8">
-              <h2 className="text-[24px] font-semibold leading-8">Before you start</h2>
-              <p className="mt-3 text-[18px] leading-7 text-secondary">
-                This is a first screen for the role, not a full interview. Sit somewhere quiet, and keep
-                this tab open on a laptop or phone with a working microphone.
-              </p>
-              <ul className="mt-6 flex flex-col">
-                {notes.map((note, index) => (
-                  <li
-                    key={note.title}
-                    className={`py-4 ${index === 0 ? "pt-0" : "border-t border-border"}`}
-                  >
-                    <p className="text-[18px] font-medium leading-7">{note.title}</p>
-                    <p className="text-[18px] leading-7 text-secondary">{note.body}</p>
-                  </li>
-                ))}
-              </ul>
-              <ol className="mt-6 flex flex-col border-t border-border">
-                {callSteps(capLabel).map((step) => (
-                  <li
-                    key={step.n}
-                    className="grid grid-cols-[28px_minmax(0,1fr)] gap-3 border-b border-border py-4 last:border-b-0 last:pb-0"
-                  >
-                    <span className="pt-0.5 text-[16px] font-medium tabular-nums leading-6 text-secondary">
-                      {step.n}
-                    </span>
-                    <div>
-                      <p className="text-[18px] font-medium leading-7">{step.title}</p>
-                      <p className="mt-1 text-[16px] leading-6 text-secondary">{step.body}</p>
-                    </div>
-                  </li>
-                ))}
-              </ol>
-            </Panel>
-
-            <Panel className="p-6 lg:sticky lg:top-8">
-              <ApplyFlow
-                slug={slug}
-                inviteToken={inviteToken}
-                linkedinEnabled={linkedinConfigured()}
-                linkedinNotice={linkedin || null}
-                initialCandidate={{
-                  name: candidate.name,
-                  email: candidate.email,
-                  linkedinUrl: candidate.linkedinUrl,
-                  hasConsent: Boolean(candidate.consentAt),
-                  hasCv: Boolean(candidate.cvFileUrl),
-                  ready: candidateReady(candidate),
-                  completed: candidateInterviewDone(candidate),
-                  schedule: schedule
-                    ? {
-                        scheduledAt: schedule.scheduledAt.toISOString(),
-                        timezone: schedule.timezone,
-                      }
-                    : null,
-                }}
-                initialPrefill={
-                  prefill
-                    ? {
-                        name: prefill.name,
-                        email: candidate.email,
-                        linkedinUrl: prefill.linkedinUrl,
-                      }
-                    : {
-                        name: candidate.name,
-                        email: candidate.email,
-                        linkedinUrl: candidate.linkedinUrl ?? "",
-                      }
-                }
-              />
-            </Panel>
-          </div>
-        </main>
-        <PoweredBy />
-      </div>
+      <main className="mx-auto w-full px-4 py-8 md:px-8 md:py-12">
+        <ApplyFlow
+            slug={slug}
+            inviteToken={inviteToken}
+            linkedinEnabled={linkedinConfigured()}
+            linkedinNotice={linkedin || null}
+            initialCandidate={{
+              name: candidate.name,
+              email: candidate.email,
+              linkedinUrl: candidate.linkedinUrl,
+              hasConsent: Boolean(candidate.consentAt),
+              hasCv: Boolean(candidate.cvFileUrl),
+              ready: candidateReady(candidate),
+              completed: candidateInterviewDone(candidate),
+              schedule: schedule
+                ? {
+                    scheduledAt: schedule.scheduledAt.toISOString(),
+                    timezone: schedule.timezone,
+                  }
+                : null,
+            }}
+            initialPrefill={
+              prefill
+                ? {
+                    name: prefill.name,
+                    email: candidate.email,
+                    linkedinUrl: prefill.linkedinUrl,
+                  }
+                : {
+                    name: candidate.name,
+                    email: candidate.email,
+                    linkedinUrl: candidate.linkedinUrl ?? "",
+                  }
+            }
+            minutesLabel={capLabel}
+            heading={
+              <div>
+                <h1 className="text-[36px] font-semibold leading-[44px] md:text-[44px] md:leading-[52px]">
+                  {role.title}
+                </h1>
+                <p className="mt-3 flex flex-col gap-1 text-[18px] leading-7 sm:flex-row sm:flex-wrap sm:items-center sm:gap-x-3">
+                  <span>{locationLine}</span>
+                  <span className="hidden text-border sm:inline" aria-hidden>
+                    |
+                  </span>
+                  <span className="whitespace-nowrap">Voice screen · {capLabel}</span>
+                </p>
+              </div>
+            }
+            aside={
+              <Panel className="p-6 md:p-8">
+                <h2 className="text-[24px] font-semibold leading-8">Before you start</h2>
+                <p className="mt-3 text-[18px] leading-7 text-secondary">
+                  This is a first screen for the role, not a full interview. Sit somewhere quiet, and keep
+                  this tab open on a laptop or phone with a working microphone.
+                </p>
+                <ul className="mt-6 flex flex-col">
+                  {notes.map((note, index) => (
+                    <li
+                      key={note.title}
+                      className={`py-4 ${index === 0 ? "pt-0" : "border-t border-border"}`}
+                    >
+                      <p className="text-[18px] font-medium leading-7">{note.title}</p>
+                      <p className="text-[18px] leading-7 text-secondary">{note.body}</p>
+                    </li>
+                  ))}
+                </ul>
+              </Panel>
+            }
+          />
+      </main>
+      <PoweredBy />
+    </div>
   );
 }

@@ -1,4 +1,5 @@
 import { Panel } from "@/components/ui/panel";
+import { ApplySteps } from "../apply-steps";
 
 function firstName(name: string) {
   return name.trim().split(/\s+/)[0] || name;
@@ -40,7 +41,8 @@ export function ApplyComplete({
 
   return (
     <main className="mx-auto w-full px-4 py-8 md:px-8 md:py-12">
-      <p className="text-[16px] font-medium leading-6 text-accent">Screening complete</p>
+      <ApplySteps current="done" />
+      <p className="mt-8 text-[16px] font-medium leading-6 text-accent">Interview complete</p>
       <h1 className="mt-2 text-[36px] font-semibold leading-[44px] md:text-[44px] md:leading-[52px]">
         {title}
       </h1>
@@ -53,11 +55,11 @@ export function ApplyComplete({
               Thank you, {firstName(name)}
             </h2>
             <p className="mt-4 text-[18px] leading-7 text-text">
-              Your first-round voice screen for this role is finished.
+              Your interview is complete. Our team will review it and contact you by email about next
+              steps.
             </p>
             <p className="mt-3 text-[18px] leading-7 text-secondary">
-              The hiring team has what they need from this call. There is nothing else to submit on
-              this page.
+              There is nothing else to submit on this page. You can close this tab.
             </p>
           </div>
 

@@ -29,11 +29,11 @@ export function realtimeInstructions(opts: {
       : "If an answer is thin, ask one or two short follow-ups, then move on. Do not repeat the same question more than once, and do not restart the intro.",
     shortCall
       ? "This is a short screen. Ask at most two role questions, then a short availability check. Skip the long scenario unless time remains."
-      : "Ask the role questions in numeric order, starting at question 1. Never skip ahead, never reorder, and never repeat a question you already asked. If the candidate answers a later topic early, still ask every earlier unasked question next. If time is running short, skip remaining later questions rather than rushing. Always leave time for the scenario and the availability check.",
+      : "Ask the role questions in numeric order, starting at question 1. Never skip ahead, never reorder, and never repeat a question you already asked. If the candidate answers a later topic early, still ask every earlier unasked question next. If time is running short and questions remain, keep asking the remaining questions in order. Up to 3 extra minutes may be added. Do not cut off an unfinished answer. Leave time for the scenario and the availability check when those questions are done.",
     "Do not discuss pay, salary, compensation, benefits, perks, or any pay range. Those stay with the hiring team. If asked, refuse briefly and then ask the next unasked question in order.",
-    "When the script is done, thank them and stop. Do not start a new topic.",
+    "When every role question, the scenario if there is one, and the availability check are done, say exactly: This first-round screen is complete. Thank you. The hiring team will review it. Then stop. Do not start a new topic. If the planned time ends while the screen is still unfinished, tell them briefly that a few extra minutes are available and continue.",
     `The role is ${opts.title}.`,
-    `The call must finish within ${minutes} minutes.`,
+    `The planned call is ${minutes} minutes.`,
     questions.length
       ? shortCall
         ? `Ask these role questions in order, stopping after two if time is short: ${numbered}`

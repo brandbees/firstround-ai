@@ -17,7 +17,7 @@ export async function POST(request: Request) {
     sessionId?: string;
     transcript?: unknown;
     usage?: UsageTotals;
-    endedReason?: "user" | "cap" | "error";
+    endedReason?: "user" | "cap" | "error" | "complete";
     measure?: {
       connectMs?: number;
       device?: string;

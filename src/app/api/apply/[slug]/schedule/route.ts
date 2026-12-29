@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { candidateReady, loadApplyCandidate } from "@/lib/apply-access";
+import { candidateReady, loadApplySessionCandidate } from "@/lib/apply-access";
 import { encodeInviteToken, inviteUrl } from "@/lib/invite";
 import { sendMail } from "@/lib/mail";
 import { prisma } from "@/lib/prisma";
@@ -12,7 +12,7 @@ const bodySchema = z.object({
 
 export async function POST(request: Request, ctx: { params: Promise<{ slug: string }> }) {
   const { slug } = await ctx.params;
-  const loaded = await loadApplyCandidate(slug);
+  const loaded = await loadApplySessionCandidate(slug);
   if (!loaded?.candidate) {
     return NextResponse.json({ error: "Start with your name and consent first" }, { status: 401 });
   }
