@@ -1,7 +1,7 @@
 # FirstRound AI — LinkedIn Integration (Unipile API v2) — Architecture & Phase 1 Plan
 
-> **Status:** planning only. Nothing implemented, no application files changed, no packages installed, no Unipile account connected, no credentials requested.
-> **Date:** 2026-12-22 (rev. 2, after technical-lead review) · **Owner:** Awais · Team: Awais, Haris · Stakeholder: Hassan
+> **Status:** **Phase 1 implemented (2026-12-30)** — code, schema, routes, UI and tests are in the repo; nothing has been activated in production (no Unipile key or webhook secret configured, `LINKEDIN_MODULE_ENABLED=false`).
+> **Date:** 2026-12-22 (rev. 3, implementation) · **Owner:** Awais · Team: Awais, Haris · Stakeholder: Hassan
 > **Scope:** account-connection foundation for LinkedIn via Unipile API v2, with search / invite / messaging explicitly gated. **Phase 1 itself is also gated** — see §D.5.
 > **Supersedes nothing:** `PLANNING.md` §2, §7.4 and the Decision Log currently **reject** Unipile by name. This document requires a written owner override **and** a written legal/policy approval before Phase 1 is activated.
 > **Approval framing:** this revision approves the *architecture*, not the *activation*. No Unipile code path may be switched on in production until §D.5 is signed off.
@@ -886,4 +886,15 @@ Calibration: one sprint ≈ 10 dev-days for this team and already contains voice
 4. Webhook handler verifies HMAC over **raw bytes** (`arrayBuffer`) and is tested against documented spec vectors; DB-level tests added for state consumption, claim ordering, idempotency and retries.
 5. Profile/invite usage caps and counters removed from Phase 1 env, UI and safeguards; they return with the features that consume them.
 6. Phase 1 estimate corrected 10.5 d → **12 d (10–13)**; the 5-day calendar is a stretch target, not a commitment.
+
+**Revision 3 — Phase 1 built (2026-12-30).** Written approval for all four §D.5 gates is in place. **All Sprint 2 files live on the `sprint-2` branch; `main` stays Sprint 1 and is the only deploy branch.** Implemented:
+
+- Schema: `LinkedInAccount` extended (Unipile id, claim, lifecycle, lock/pause fields), `LinkedInAuthState`, `LinkedInAccountUsage`, `LinkedInWebhookEvent`, `AuditLog` extension — migration `20261230070000_linkedin_unipile_foundation`.
+- Services: `src/lib/unipile/{config,client,errors,types,auth,auth-link,accounts,webhooks}.ts`, `src/lib/linkedin/{guards,usage,webhook-handler}.ts`, `src/lib/{log,audit}.ts`.
+- Hosted Auth body follows the live v2.86 spec: `providers: ["linkedin"]` (lowercase enum, not `"LINKEDIN"`) and `config.linkedin.allow_methods` (not `authentication_methods`), `products: ["classic"]`, `allow_product_selection: false`. Covered by `tests/unipile.authlink.test.ts`.
+- Verified end-to-end against a live Unipile trial: `POST /api/linkedin/accounts` returns `201` with an `auth.unipile.com` link; signed webhook accepted, duplicate replay is idempotent.
+- Routes: `POST/GET /api/linkedin/accounts`, `GET/DELETE /api/linkedin/accounts/[accountId]`, `…/sync`, `…/pause`, `…/reconnect`, `GET /api/linkedin/callback`, `POST /api/webhooks/unipile`; `/api/health` reports LinkedIn config.
+- UI: `/settings/linkedin` (consent gate, account list, status, sync/reconnect/pause/disconnect) + nav entry.
+- Tests: `tests/unipile.{signature,errors,types}.test.ts`, `tests/unipile.config.test.ts`, `tests/app-url.test.ts` — 27 passing.
+- Not built (still Phase 2/3): search, profile reading, invitations, messaging. `LINKEDIN_SEARCH_ENABLED` / `LINKEDIN_SEND_ENABLED` have no code path.
 

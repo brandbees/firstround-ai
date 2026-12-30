@@ -1,13 +1,13 @@
 import { createHash, randomBytes } from "crypto";
 import { prisma } from "@/lib/prisma";
+import { buildHostedAuthBody, HOSTED_AUTH_TTL_MS, LINKEDIN_PROVIDER } from "./auth-link";
 import { unipileFetch } from "./client";
 import { linkedinAllowedProducts, linkedinAuthMethods } from "./config";
 import { UnipileError } from "./errors";
 
-const STATE_TTL_MS = 10 * 60 * 1000;
+const STATE_TTL_MS = HOSTED_AUTH_TTL_MS;
 
-/** Provider key used by Unipile Hosted Auth for LinkedIn. */
-export const LINKEDIN_PROVIDER = "LINKEDIN";
+export { LINKEDIN_PROVIDER };
 
 export type AuthStateKind = "link" | "reconnect";
 
@@ -67,25 +67,14 @@ export async function createHostedAuthLink(input: {
   reconnectAccountId?: string | null;
 }) {
   const expiresOn = new Date(Date.now() + STATE_TTL_MS).toISOString();
-  const body: Record<string, unknown> = {
-    expires_on: expiresOn,
-    redirect_uri: input.redirectUri,
-    state: input.nonce,
-  };
-
-  if (input.reconnectAccountId) {
-    body.account_id = input.reconnectAccountId;
-  } else {
-    body.providers = [LINKEDIN_PROVIDER];
-    body.config = {
-      // We never offer proxy/country overrides: no IP-rotation tooling.
-      global: { allow_user_proxy_override: false, allow_user_country_override: false },
-      linkedin: {
-        authentication_methods: linkedinAuthMethods(),
-        products: linkedinAllowedProducts(),
-      },
-    };
-  }
+  const body = buildHostedAuthBody({
+    nonce: input.nonce,
+    expiresOn,
+    redirectUri: input.redirectUri,
+    reconnectAccountId: input.reconnectAccountId,
+    methods: linkedinAuthMethods(),
+    products: linkedinAllowedProducts(),
+  });
 
   const data = await unipileFetch<{ link?: string }>({
     method: "POST",

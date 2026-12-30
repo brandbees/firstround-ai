@@ -31,6 +31,13 @@ test("linking edge cases keep their own status codes", () => {
   assert.equal(toHttpError(error(400, "api/invalid_parameters")).status, 400);
 });
 
+test("inactive Unipile subscription gets its own 503 code", () => {
+  const mapped = toHttpError(error(403, "api/inactive_subscription"));
+  assert.equal(mapped.status, 503);
+  assert.equal(mapped.body.code, "api/inactive_subscription");
+  assert.match(mapped.body.error, /subscription/i);
+});
+
 test("unknown and missing configuration fail closed as 502/503", () => {
   assert.equal(toHttpError(error(500, "api/internal_error")).status, 502);
   assert.equal(toHttpError(new Error("boom")).status, 502);

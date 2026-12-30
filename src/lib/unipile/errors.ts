@@ -128,6 +128,15 @@ export function toHttpError(error: unknown): UnipileHttpError {
         body: { error: "Unipile blocked this LinkedIn account from being linked", code: error.type },
       };
     }
+    if (error.type === "api/inactive_subscription") {
+      return {
+        status: 503,
+        body: {
+          error: "The Unipile subscription is not active. Activate a plan in the Unipile dashboard, then try again.",
+          code: error.type,
+        },
+      };
+    }
     if (error.type === "api/invalid_parameters" || error.type === "provider/invalid_parameters") {
       return {
         status: 400,
@@ -145,3 +154,4 @@ export function toHttpError(error: unknown): UnipileHttpError {
     body: { error: "Unipile is unavailable right now. Try again in a moment.", code: "unipile/unavailable" },
   };
 }
+
