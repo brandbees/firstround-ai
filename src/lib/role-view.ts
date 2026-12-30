@@ -1,3 +1,5 @@
+import { sanitizeInterviewPrompt } from "@/lib/interview-script";
+
 export function asStringList(value: unknown): string[] {
   return Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
 }
@@ -15,10 +17,11 @@ export function interviewQuestionsFrom(value: unknown): InterviewQuestion[] {
   if (!Array.isArray(value)) return [];
   return value.flatMap((item) => {
     if (typeof item === "string" && item.trim()) {
-      return [{ prompt: item.trim(), expectedAnswer: "" }];
+      const prompt = sanitizeInterviewPrompt(item);
+      return prompt ? [{ prompt, expectedAnswer: "" }] : [];
     }
     const row = asRecord(item);
-    const prompt = typeof row.prompt === "string" ? row.prompt.trim() : "";
+    const prompt = typeof row.prompt === "string" ? sanitizeInterviewPrompt(row.prompt) : "";
     if (!prompt) return [];
     return [
       {

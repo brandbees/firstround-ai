@@ -46,6 +46,12 @@ export async function POST(request: Request) {
     where: { id: interview.id },
     data: { startedAt },
   });
+  if (interview.candidate.retryAllowed) {
+    await prisma.candidate.update({
+      where: { id: interview.candidateId },
+      data: { retryAllowed: false },
+    });
+  }
   await prisma.interviewEvent.create({
     data: {
       sessionId: interview.id,

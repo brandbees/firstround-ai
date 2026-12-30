@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
+import { Spinner } from "@/components/ui/spinner";
 import { addUsage, costUsd, emptyUsage, type UsageTotals } from "@/lib/cost";
 import { englishCaption } from "@/lib/english-caption";
 import { interviewerClosedScreen, screenIsComplete } from "@/lib/screen-progress";
@@ -49,7 +50,7 @@ export function VoiceRoom({
   const router = useRouter();
   const [liveCap, setLiveCap] = useState(capSeconds);
   const [consent, setConsent] = useState(consentLocked);
-  const [status, setStatus] = useState<"idle" | "connecting" | "live" | "ended" | "error">("idle");
+  const [status, setStatus] = useState<"idle" | "connecting" | "live" | "saving" | "ended" | "error">("idle");
   const [connected, setConnected] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [elapsed, setElapsed] = useState(0);
@@ -82,7 +83,6 @@ export function VoiceRoom({
   const clockStartedRef = useRef(false);
   const connectTimerRef = useRef<number | null>(null);
   const dropTimerRef = useRef<number | null>(null);
-  const speechWaitTimerRef = useRef<number | null>(null);
   const persistTimerRef = useRef<number | null>(null);
   const persistTickRef = useRef<number | null>(null);
   const audioUploadRef = useRef(Promise.resolve());
@@ -91,6 +91,13 @@ export function VoiceRoom({
   const bonusUsedRef = useRef(false);
   const extendingRef = useRef(false);
   const liveCapRef = useRef(capSeconds);
+  const startRequestedRef = useRef(false);
+  const warmingRef = useRef(false);
+  const greetingSentRef = useRef(false);
+  const greetingDoneRef = useRef(false);
+  const interviewerSpeakingRef = useRef(false);
+  const interviewerSpokeRef = useRef(false);
+  const connectPromiseRef = useRef<Promise<void> | null>(null);
 
   const remaining = Math.max(liveCap - elapsed, 0);
   const liveCost = useMemo(() => costUsd("gpt-realtime-2.1-mini", usageRef.current), [lines, elapsed]);
@@ -408,12 +415,10 @@ export function VoiceRoom({
   function clearConnectTimers() {
     if (connectTimerRef.current) window.clearTimeout(connectTimerRef.current);
     if (dropTimerRef.current) window.clearTimeout(dropTimerRef.current);
-    if (speechWaitTimerRef.current) window.clearTimeout(speechWaitTimerRef.current);
     if (persistTimerRef.current) window.clearTimeout(persistTimerRef.current);
     if (persistTickRef.current) window.clearInterval(persistTickRef.current);
     connectTimerRef.current = null;
     dropTimerRef.current = null;
-    speechWaitTimerRef.current = null;
     persistTimerRef.current = null;
     persistTickRef.current = null;
   }
@@ -454,27 +459,38 @@ export function VoiceRoom({
     if (connectTimerRef.current) window.clearTimeout(connectTimerRef.current);
     connectTimerRef.current = null;
     connectMsRef.current = connectStartedRef.current ? Date.now() - connectStartedRef.current : null;
-    startRecorder();
+    postConnected();
+  }
+
+  function postConnected() {
     const sessionId = sessionIdRef.current;
-    if (sessionId) {
-      void fetch("/api/realtime/live", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ sessionId, phase: "connected" }),
-      }).catch(() => undefined);
-    }
-    if (!speechWaitTimerRef.current) {
-      speechWaitTimerRef.current = window.setTimeout(() => {
-        startInterviewClock();
-      }, 20000);
-    }
+    if (!connectedRef.current || !sessionId) return;
+    void fetch("/api/realtime/live", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ sessionId, phase: "connected" }),
+    }).catch(() => undefined);
+  }
+
+  function sendGreeting() {
+    const dc = dcRef.current;
+    if (greetingSentRef.current || !dc || dc.readyState !== "open") return;
+    greetingSentRef.current = true;
+    greetingDoneRef.current = false;
+    dc.send(JSON.stringify({ type: "response.create" }));
+  }
+
+  function repeatHearingCheck() {
+    const dc = dcRef.current;
+    if (!startRequestedRef.current || !greetingDoneRef.current || interviewerSpeakingRef.current) return;
+    if (!dc || dc.readyState !== "open") return;
+    greetingDoneRef.current = false;
+    dc.send(JSON.stringify({ type: "response.create" }));
   }
 
   function startInterviewClock() {
-    if (clockStartedRef.current || endingRef.current || abortRef.current) return;
+    if (!startRequestedRef.current || clockStartedRef.current || endingRef.current || abortRef.current) return;
     clockStartedRef.current = true;
-    if (speechWaitTimerRef.current) window.clearTimeout(speechWaitTimerRef.current);
-    speechWaitTimerRef.current = null;
     startRecorder();
     startedAtRef.current = Date.now();
     setElapsed(0);
@@ -496,7 +512,40 @@ export function VoiceRoom({
   }
 
   async function startCall() {
+    startRequestedRef.current = true;
     setError(null);
+    setStatus("connecting");
+    if (audioRef.current) {
+      audioRef.current.muted = false;
+      void audioRef.current.play().catch(() => undefined);
+    }
+    if (connectPromiseRef.current) {
+      await connectPromiseRef.current;
+    }
+    if (!sessionIdRef.current || !dcRef.current) {
+      connectPromiseRef.current = connectSession();
+      await connectPromiseRef.current;
+    }
+    if (audioRef.current) {
+      audioRef.current.muted = false;
+      void audioRef.current.play().catch(() => undefined);
+    }
+    sendGreeting();
+    repeatHearingCheck();
+    if (interviewerSpokeRef.current || interviewerSpeakingRef.current) startInterviewClock();
+  }
+
+  async function warmConnection() {
+    if (connectPromiseRef.current || pcRef.current || endingRef.current) return;
+    warmingRef.current = true;
+    connectPromiseRef.current = connectSession().finally(() => {
+      sendGreeting();
+      warmingRef.current = false;
+    });
+    await connectPromiseRef.current;
+  }
+
+  async function connectSession() {
     setResult(null);
     setLines([]);
     setDraft(null);
@@ -507,6 +556,10 @@ export function VoiceRoom({
     abortRef.current = false;
     connectedRef.current = false;
     clockStartedRef.current = false;
+    greetingSentRef.current = false;
+    greetingDoneRef.current = false;
+    interviewerSpeakingRef.current = false;
+    interviewerSpokeRef.current = false;
     lastAudioBytesRef.current = 0;
     audioUploadBusyRef.current = false;
     audioUploadRef.current = Promise.resolve();
@@ -519,7 +572,6 @@ export function VoiceRoom({
     connectStartedRef.current = Date.now();
     connectMsRef.current = null;
     sessionIdRef.current = null;
-    setStatus("connecting");
 
     try {
       const iceResponse = await fetch("/api/realtime/session");
@@ -546,6 +598,7 @@ export function VoiceRoom({
 
       const audio = new Audio();
       audio.autoplay = true;
+      audio.muted = !startRequestedRef.current;
       audio.setAttribute("playsinline", "true");
       audio.setAttribute("webkit-playsinline", "true");
       audioRef.current = audio;
@@ -585,7 +638,10 @@ export function VoiceRoom({
 
       const dc = pc.createDataChannel("oai-events");
       dcRef.current = dc;
-      dc.onopen = () => markConnected();
+      dc.onopen = () => {
+        markConnected();
+        sendGreeting();
+      };
       dc.onmessage = (event) => {
         const payload = JSON.parse(event.data) as Record<string, unknown>;
         handleEvent(payload);
@@ -617,6 +673,7 @@ export function VoiceRoom({
       }
 
       sessionIdRef.current = data.sessionId;
+      postConnected();
       if (typeof data.capSeconds === "number" && data.capSeconds > 0) {
         liveCapRef.current = data.capSeconds;
         setLiveCap(data.capSeconds);
@@ -627,6 +684,7 @@ export function VoiceRoom({
           failConnection("The voice connection failed. Check your network, then start again.");
         }
       }, 15000);
+      sendGreeting();
     } catch (err) {
       const message =
         err instanceof DOMException && (err.name === "NotAllowedError" || err.name === "PermissionDeniedError")
@@ -652,11 +710,13 @@ export function VoiceRoom({
     const type = String(payload.type ?? "");
 
     if (type === "conversation.item.input_audio_transcription.delta") {
+      if (!clockStartedRef.current) return;
       const current = draftRef.current?.role === "candidate" ? draftRef.current.text : "";
       setLiveDraft("candidate", `${current}${String(payload.delta ?? "")}`);
     }
 
     if (type === "conversation.item.input_audio_transcription.completed") {
+      if (!clockStartedRef.current) return;
       pushLine("candidate", String(payload.transcript ?? ""));
       const usage = payload.usage as { seconds?: number } | undefined;
       if (usage?.seconds) {
@@ -668,20 +728,42 @@ export function VoiceRoom({
     }
 
     if (
+      type === "output_audio_buffer.started" ||
+      type === "response.output_audio.delta" ||
+      type === "response.audio.delta"
+    ) {
+      interviewerSpeakingRef.current = true;
+      interviewerSpokeRef.current = true;
+      startInterviewClock();
+    }
+
+    if (type === "output_audio_buffer.stopped" || type === "output_audio_buffer.cleared") {
+      interviewerSpeakingRef.current = false;
+    }
+
+    if (
       type === "response.output_audio_transcript.delta" ||
       type === "response.audio_transcript.delta"
     ) {
       const current = draftRef.current?.role === "interviewer" ? draftRef.current.text : "";
       setLiveDraft("interviewer", `${current}${String(payload.delta ?? "")}`);
+      interviewerSpokeRef.current = true;
       startInterviewClock();
     }
 
     if (type === "response.output_audio_transcript.done" || type === "response.audio_transcript.done") {
       pushLine("interviewer", String(payload.transcript ?? ""));
+      interviewerSpokeRef.current = true;
       startInterviewClock();
     }
 
+    if (type === "session.created" || type === "session.updated") {
+      sendGreeting();
+    }
+
     if (type === "response.done") {
+      greetingDoneRef.current = true;
+      interviewerSpeakingRef.current = false;
       const response = payload.response as { usage?: unknown } | undefined;
       usageRef.current = addUsage(usageRef.current, response?.usage);
     }
@@ -693,7 +775,7 @@ export function VoiceRoom({
     abortRef.current = true;
     if (persistTimerRef.current) window.clearTimeout(persistTimerRef.current);
     persistTimerRef.current = null;
-    if (reason !== "error") setStatus("ended");
+    if (reason !== "error") setStatus("saving");
 
     const sessionId = sessionIdRef.current;
     if (!sessionId) {
@@ -738,44 +820,58 @@ export function VoiceRoom({
       setStatus("error");
       return;
     }
+    if (!allowRetry) {
+      setStatus("saving");
+      router.refresh();
+      return;
+    }
     setStatus("ended");
-    if (!allowRetry) router.refresh();
   }
 
   const statusLabel =
     status === "live"
       ? "Call in progress"
-        : status === "connecting"
+      : status === "connecting"
         ? connected
           ? "Waiting for the interviewer"
-          : "Connecting the mic"
-        : status === "ended"
-          ? "Call finished"
-          : status === "error"
-            ? "Could not start"
-            : "Ready to start";
+          : "Connecting the call"
+        : status === "saving"
+          ? "Saving the call"
+          : status === "ended"
+            ? "Call finished"
+            : status === "error"
+              ? "Could not start"
+              : "Ready to start";
 
   const helpText =
     status === "live"
       ? bonusNote ?? "Speak normally. Answer each question directly and keep it short. The call ends when the questions are done, or when time runs out."
       : status === "connecting"
         ? connected
-          ? "The timer starts when the interviewer begins speaking."
-          : "Allow the microphone if the browser asks. Waiting for the voice connection."
-        : status === "ended"
-          ? allowRetry
-            ? result
-              ? `This call lasted ${result.durationSec} seconds.`
-              : "The call has ended."
-            : "Saving your interview. The next screen will confirm it is complete."
-          : status === "error"
-            ? "Fix the problem below, then start again."
-            : consentLocked
-            ? `This call lasts ${capLabel}. Test the microphone, then start. Answer each question directly and keep it short.`
-            : `This call lasts ${capLabel}. Check the box and test the microphone, then start.`;
+          ? "Connected. The interviewer is starting now. Please wait."
+          : "Connecting the call. This usually takes a few seconds. Please wait, and allow the microphone if the browser asks."
+        : status === "saving"
+          ? "Saving the call. Please keep this page open. This can take a few seconds."
+          : status === "ended"
+            ? allowRetry
+              ? result
+                ? `This call lasted ${result.durationSec} seconds.`
+                : "The call has ended."
+              : "Saving your interview. The next screen will confirm it is complete."
+            : status === "error"
+              ? "Fix the problem below, then start again."
+              : consentLocked
+                ? `This call lasts ${capLabel}. Test the microphone, then start. Answer each question directly and keep it short.`
+                : `This call lasts ${capLabel}. Check the box and test the microphone, then start.`;
 
   return (
     <div className="grid gap-6 lg:grid-cols-[minmax(0,420px)_minmax(0,1fr)]">
+      {status === "saving" ? (
+        <div className="flex items-center gap-3 rounded-xl border border-border bg-surface px-4 py-3 text-[18px] leading-7 text-text lg:col-span-2">
+          <Spinner className="size-5 text-accent" />
+          Saving the call. Please keep this page open.
+        </div>
+      ) : null}
       <section className="rounded-xl border border-border bg-surface p-6 md:p-8">
         <h1 className="text-[36px] font-semibold leading-[44px] md:text-[40px] md:leading-[48px]">{title}</h1>
         <p className="mt-2 text-[18px] leading-7 text-text">{subtitle}</p>
@@ -807,7 +903,15 @@ export function VoiceRoom({
         ) : null}
 
         {error ? <p className="mt-4 text-[18px] leading-7 text-danger">{error}</p> : null}
-        {micNote ? <p className="mt-4 text-[18px] leading-7 text-secondary">{micNote}</p> : null}
+        {micNote && (status === "idle" || status === "error") ? (
+          <p className="mt-4 text-[18px] leading-7 text-secondary">{micNote}</p>
+        ) : null}
+        {status === "saving" ? (
+          <div className="mt-6 flex items-center gap-3 rounded-xl border border-border bg-bg px-4 py-3 text-[18px] leading-7 text-text">
+            <Spinner className="size-5 text-accent" />
+            Saving the call. Please keep this page open.
+          </div>
+        ) : null}
 
         <div className="mt-6 flex flex-col gap-3">
           {status === "idle" || status === "error" || (status === "ended" && allowRetry) ? (
@@ -819,7 +923,7 @@ export function VoiceRoom({
             <Button type="button" variant="secondary" onClick={() => void endCall("user")} className="w-full">
               End call
             </Button>
-          ) : status === "ended" && !allowRetry ? null : (
+          ) : status === "saving" || (status === "ended" && !allowRetry) ? null : (
             <Button
               type="button"
               disabled={!consent || !micReady}
@@ -837,9 +941,15 @@ export function VoiceRoom({
         <div ref={transcriptRef} className="mt-4 min-h-0 flex-1 overflow-y-auto">
           {lines.length === 0 && !draft ? (
             <p className="text-[18px] leading-7 text-text">
-              {status === "live" || status === "connecting"
-                ? "Waiting for speech."
-                : "What you and the interviewer say will show here."}
+              {status === "connecting"
+                ? connected
+                  ? "Connected. Waiting for the interviewer to start speaking."
+                  : "Connecting the call. Please wait."
+                : status === "live"
+                  ? "The interviewer will start speaking in a moment."
+                  : status === "saving"
+                    ? "Saving the call. Please wait."
+                    : "What you and the interviewer say will show here."}
             </p>
           ) : (
             <ol className="flex min-h-full flex-col justify-end gap-3">
@@ -891,8 +1001,9 @@ export function VoiceRoom({
         onClose={() => setMicOpen(false)}
         onReady={() => {
           setMicReady(true);
-          setMicNote("Microphone is working. You can start the call.");
+          setMicNote("Microphone is working. Preparing the interviewer. You can start the call.");
           setMicOpen(false);
+          void warmConnection();
         }}
       />
     </div>

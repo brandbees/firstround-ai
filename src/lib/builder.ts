@@ -2,6 +2,7 @@ import { z } from "zod";
 import { completeJson } from "@/lib/openai-json";
 import { candidatePayCheck, spokenPayCheck as buildSpokenPayCheck } from "@/lib/pay-check";
 import { normalizeInterviewMinutes, packQuestionRange } from "@/lib/interview-plan";
+import { sanitizeInterviewPrompt, sanitizeInterviewQuestions } from "@/lib/interview-script";
 import { prisma } from "@/lib/prisma";
 import type { WorkMode } from "@/generated/prisma/client";
 
@@ -849,8 +850,11 @@ export async function buildInterviewPack(input: {
     instructions: [
       "Build the interview questions, expected answers, and scoring for this one saved JD.",
       "Each question needs a spoken prompt and the answer that should pass.",
+      "Write brief, plain questions a candidate can understand on a first listen.",
+      "Use correct grammar. Add a short everyday example when it helps, such as a client, a deal, or a week of work.",
       "Scoring categories must add to 100.",
       "Do not reuse another role's questions or rubric.",
+      "Do not ask about pay, salary, compensation, perks, or a pay range.",
       "The availability check must ask notice period and hours. Do not mention pay, salary, perks, or a pay range.",
       `This call lasts ${normalizeInterviewMinutes(input.interviewMinutes)} minutes. Write ${range.min} to ${range.max} spoken questions that fit that length.`,
     ].join(" "),
@@ -874,8 +878,9 @@ function clipInterviewPack(raw: unknown) {
       ? pack.questions.map((item) => {
           if (!item || typeof item !== "object") return item;
           const row = item as Record<string, unknown>;
+          const prompt = clip(row.prompt, 240);
           return {
-            prompt: clip(row.prompt, 240),
+            prompt: sanitizeInterviewPrompt(typeof prompt === "string" ? prompt : ""),
             expectedAnswer: clip(row.expectedAnswer, 400),
           };
         })
@@ -928,7 +933,7 @@ export async function persistInterviewPack(roleId: string, pack: InterviewPack) 
     data: {
       rubricJson: pack.rubric,
       interviewScriptJson: {
-        questions: pack.questions,
+        questions: sanitizeInterviewQuestions(pack.questions),
         rolePlay: pack.rolePlay,
         payAvailabilityCheck: pack.payAvailabilityCheck,
       },

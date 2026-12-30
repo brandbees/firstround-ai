@@ -10,11 +10,15 @@ import { readApplySession } from "@/lib/apply-cookie";
 import { armConnectWatchdog, armInterviewCap } from "@/lib/interview-cap";
 import { prisma } from "@/lib/prisma";
 import { realtimeInstructions } from "@/lib/realtime-prompt";
+import { REALTIME_TURN_DETECTION, REALTIME_TURN_DETECTION_FALLBACK } from "@/lib/realtime-vad";
 import { SEED_ROLE_SLUG } from "@/lib/seed-role";
 
 const MODEL = "gpt-realtime-2.1-mini";
 
-function sessionConfig(instructions: string) {
+function sessionConfig(
+  instructions: string,
+  turnDetection: typeof REALTIME_TURN_DETECTION | typeof REALTIME_TURN_DETECTION_FALLBACK = REALTIME_TURN_DETECTION,
+) {
   return {
     type: "realtime",
     model: MODEL,
@@ -26,7 +30,7 @@ function sessionConfig(instructions: string) {
           languages: ["en"],
           prompt: "English-only first-round job interview. Transcribe candidate speech in English.",
         },
-        turn_detection: { type: "server_vad" },
+        turn_detection: turnDetection,
       },
       output: { voice: "marin" },
     },
@@ -91,12 +95,6 @@ export async function POST(request: Request) {
     const locked = finished.some((row) => candidateSpoke(row.transcriptJson)) && !candidate.retryAllowed;
     if (locked) {
       return NextResponse.json({ error: "This screening call is already complete" }, { status: 409 });
-    }
-    if (candidate.retryAllowed) {
-      await prisma.candidate.update({
-        where: { id: candidate.id },
-        data: { retryAllowed: false },
-      });
     }
     const openCall = await prisma.interviewSession.findFirst({
       where: { candidateId: candidate.id, status: "in_progress" },
@@ -192,13 +190,13 @@ export async function POST(request: Request) {
   const openaiStarted = Date.now();
   let upstream = await openRealtimeCall(session);
   if (!upstream.ok && upstream.status === 400) {
-    const withoutTruncation = {
-      type: session.type,
-      model: session.model,
-      instructions: session.instructions,
-      audio: session.audio,
-    };
-    upstream = await openRealtimeCall(withoutTruncation);
+    const fallback = sessionConfig(instructions, REALTIME_TURN_DETECTION_FALLBACK);
+    upstream = await openRealtimeCall({
+      type: fallback.type,
+      model: fallback.model,
+      instructions: fallback.instructions,
+      audio: fallback.audio,
+    });
   }
 
   const answer = await upstream.text();

@@ -36,22 +36,45 @@ const STOP_WORDS = new Set([
   "with",
   "would",
   "your",
+  "tell",
+  "time",
+  "first",
+  "give",
+  "want",
+  "work",
+  "worked",
+  "issue",
+  "issues",
+  "find",
+  "look",
+  "keep",
+  "help",
+  "need",
 ]);
 
 function normalize(value: string) {
   return value.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
 }
 
-function interviewerLines(transcript: unknown) {
+function roleLines(transcript: unknown, role: "interviewer" | "candidate") {
   if (!Array.isArray(transcript)) return [];
   return (transcript as TranscriptLine[])
-    .filter((line) => line.role === "interviewer")
+    .filter((line) => line.role === role)
     .map((line) => normalize(String(line.text ?? "")))
     .filter(Boolean);
 }
 
 function distinctiveWords(question: string) {
   return [...new Set(question.split(" ").filter((word) => word.length > 3 && !STOP_WORDS.has(word)))];
+}
+
+function hasWord(line: string, word: string) {
+  if (line.includes(word)) return true;
+  return word.length >= 6 && line.includes(word.slice(0, 6));
+}
+
+function wordHits(line: string, words: string[]) {
+  return words.filter((word) => hasWord(line, word)).length;
 }
 
 function lineAskedQuestion(prompt: string, line: string) {
@@ -62,20 +85,34 @@ function lineAskedQuestion(prompt: string, line: string) {
 
   const distinctive = distinctiveWords(question);
   if (distinctive.length < 3) return line.includes(question);
-  const hits = distinctive.filter((word) => line.includes(word)).length;
-  return hits >= 3 && hits / distinctive.length >= 0.55;
+  const hits = wordHits(line, distinctive);
+  return hits >= 2 && hits / distinctive.length >= 0.4;
 }
 
 function questionWasAsked(prompt: string, lines: string[]) {
-  return lines.some((line) => lineAskedQuestion(prompt, line));
+  if (lines.some((line) => lineAskedQuestion(prompt, line))) return true;
+  for (let index = 0; index < lines.length - 1; index += 1) {
+    if (lineAskedQuestion(prompt, `${lines[index]} ${lines[index + 1]}`)) return true;
+  }
+  return false;
+}
+
+function questionWasAnswered(prompt: string, lines: string[]) {
+  const distinctive = distinctiveWords(normalize(prompt));
+  if (distinctive.length < 3) return false;
+  return lines.some((line) => {
+    const hits = wordHits(line, distinctive);
+    return hits >= 3 && hits / distinctive.length >= 0.4;
+  });
 }
 
 export function questionCoverage(prompts: string[], transcript: unknown) {
-  const lines = interviewerLines(transcript);
+  const askedLines = roleLines(transcript, "interviewer");
+  const answeredLines = roleLines(transcript, "candidate");
   const asked: string[] = [];
   const skipped: string[] = [];
   for (const prompt of prompts.map((item) => item.trim()).filter(Boolean)) {
-    if (questionWasAsked(prompt, lines)) asked.push(prompt);
+    if (questionWasAsked(prompt, askedLines) || questionWasAnswered(prompt, answeredLines)) asked.push(prompt);
     else skipped.push(prompt);
   }
   return {
