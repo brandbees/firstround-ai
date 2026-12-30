@@ -16,12 +16,12 @@ export async function POST(request: Request) {
 
   const parsed = jdRequestSchema.safeParse(await request.json().catch(() => null));
   if (!parsed.success) {
-    return NextResponse.json({ error: "Describe the role you need" }, { status: 400 });
+    return NextResponse.json({ error: "Add the brief, location, work mode, and years" }, { status: 400 });
   }
 
   try {
     const jd = await buildRoleJd(parsed.data);
-    const role = await persistRoleJd(session.user.id, parsed.data.need, jd);
+    const role = await persistRoleJd(session.user.id, parsed.data.need, jd, parsed.data.experienceYears);
     return NextResponse.json({ role: { id: role.id, slug: role.slug, title: role.title } });
   } catch (error) {
     console.error("builder.jd", error instanceof Error ? error.message : "unknown");

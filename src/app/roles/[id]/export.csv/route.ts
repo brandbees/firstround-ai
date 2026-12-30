@@ -1,6 +1,7 @@
 import { auth } from "@/auth";
 import { prisma } from "@/lib/prisma";
 import { csvCell, loadShortlist } from "@/lib/shortlist-query";
+import { compareHiringRank } from "@/lib/shortlist-rank";
 
 export async function GET(_request: Request, ctx: { params: Promise<{ id: string }> }) {
   const session = await auth();
@@ -17,12 +18,7 @@ export async function GET(_request: Request, ctx: { params: Promise<{ id: string
     return new Response("Role not found", { status: 404 });
   }
 
-  const rows = [...(await loadShortlist(role.id))].sort((left, right) => {
-    const leftScore = left.totalScore ?? -1;
-    const rightScore = right.totalScore ?? -1;
-    if (rightScore !== leftScore) return rightScore - leftScore;
-    return left.name.localeCompare(right.name);
-  });
+  const rows = [...(await loadShortlist(role.id))].sort(compareHiringRank);
 
   const header = [
     "rank",
@@ -31,6 +27,8 @@ export async function GET(_request: Request, ctx: { params: Promise<{ id: string
     "linkedin_url",
     "status",
     "score",
+    "manager_rank",
+    "manager_note",
     "red_flags",
     "summary",
     "highlight",
@@ -47,6 +45,8 @@ export async function GET(_request: Request, ctx: { params: Promise<{ id: string
         csvCell(row.linkedinUrl),
         csvCell(row.status),
         csvCell(row.totalScore),
+        csvCell(row.managerRank),
+        csvCell(row.managerNote),
         csvCell(row.redFlags.join("; ")),
         csvCell(row.summary),
         csvCell(row.quote),

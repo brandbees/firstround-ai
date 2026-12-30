@@ -185,6 +185,17 @@ export default async function ScorecardPage({
               <p className="mt-4 text-[16px] leading-6 text-secondary">
                 A person decides whether to continue. This score is a draft from the call.
               </p>
+              {interview.score?.managerRank != null || interview.score?.managerNote ? (
+                <div className="mt-6 border-t border-border pt-4">
+                  <p className="text-[16px] font-medium leading-6">Hiring review</p>
+                  {interview.score.managerRank != null ? (
+                    <p className="mt-2 text-[16px] leading-6">Rank {interview.score.managerRank}</p>
+                  ) : null}
+                  {interview.score.managerNote ? (
+                    <p className="mt-2 text-[16px] leading-6 text-secondary">{interview.score.managerNote}</p>
+                  ) : null}
+                </div>
+              ) : null}
             </Panel>
 
             {highlights.plannedCount ? (

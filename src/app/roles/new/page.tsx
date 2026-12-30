@@ -14,8 +14,8 @@ export default async function NewRolePage() {
               New role
             </h1>
             <p className="mt-3 max-w-[640px] text-[18px] leading-7 text-text">
-              Write the role in a few lines. You will review the JD, save it, then build questions and
-              scoring.
+              Write the role, then add location, work mode, and years. You will review the JD, save
+              it, then build questions and scoring.
             </p>
           </div>
           <Button href="/" variant="secondary">

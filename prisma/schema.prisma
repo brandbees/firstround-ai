@@ -167,6 +167,8 @@ model InterviewScore {
   redFlagsJson        Json?
   highlightsJson      Json?
   apiCostUsd          Decimal?         @db.Decimal(10, 6)
+  managerRank         Int?
+  managerNote         String?
 }
 
 model InterviewCost {
