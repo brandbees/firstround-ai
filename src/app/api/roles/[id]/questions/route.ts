@@ -3,6 +3,7 @@ import { z } from "zod";
 import { auth } from "@/auth";
 import { refreshExpectedAnswers } from "@/lib/builder";
 import { prisma } from "@/lib/prisma";
+import { sanitizeInterviewQuestions } from "@/lib/interview-script";
 import { asStringList, jdFrom } from "@/lib/role-view";
 
 export const maxDuration = 120;
@@ -51,7 +52,7 @@ export async function POST(request: Request, ctx: { params: Promise<{ id: string
       title: role.title,
       duties: jd.duties,
       mustHaves: asStringList(role.idealProfile?.mustHavesJson),
-      questions: parsed.data.interviewQuestions,
+      questions: sanitizeInterviewQuestions(parsed.data.interviewQuestions),
     });
     await prisma.idealProfile.upsert({
       where: { roleId: role.id },

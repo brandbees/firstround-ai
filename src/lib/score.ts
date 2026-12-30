@@ -219,9 +219,11 @@ export async function scoreInterview(sessionId: string) {
         "Specific examples, ownership, and a completed availability check score higher.",
         "Do not score, flag, or cap the total for pay, salary, compensation, benefits, perks, or a listed pay range. Those stay with the hiring team.",
         "If the candidate refuses the required location or work mode, add a red flag. That is a dealbreaker: totalScore must be 39 or lower even if the skill answers are decent.",
-        "If the transcript is thin or cut off, say so and keep the score conservative.",
+        "If the answers that were given are thin, say so and keep the score conservative. A call that ended early is not by itself a reason to lower the score.",
         "If the candidate never spoke, totalScore must be 0.",
-        "Score only the questions that were asked on this call. Do not penalize skipped questions, and do not add a red flag because a question was not asked.",
+        "Score the answers the candidate actually gave. If a saved question was rephrased, or answered during a follow-up, count that evidence.",
+        "Do not penalize skipped questions, and do not add a red flag because a question was not asked.",
+        "If the candidate answered most of the saved questions, score those answers. Do not cap the total only because the call ended before every question.",
         "A longer call can support deeper evidence. Judge the answers that were given.",
       ].join(" "),
       input: JSON.stringify({

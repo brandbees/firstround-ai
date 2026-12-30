@@ -83,7 +83,9 @@ export async function POST(request: Request) {
     await rescoreIfSpeechArrived(interview.id);
   }
 
-  await hangupOpenAiCall(interview.openaiCallId);
+  after(() => {
+    void hangupOpenAiCall(interview.openaiCallId);
+  });
 
   if (usd != null) {
     await prisma.interviewCost.upsert({
@@ -139,13 +141,20 @@ export async function POST(request: Request) {
     });
   }
 
-  const audioRow = await prisma.interviewSession.findUnique({
-    where: { id: interview.id },
-    select: { audioUrl: true, durationSec: true },
+  after(() => {
+    void prisma.interviewSession
+      .findUnique({
+        where: { id: interview.id },
+        select: { audioUrl: true, durationSec: true },
+      })
+      .then((audioRow) => {
+        if (audioRow?.audioUrl) {
+          return stampInterviewAudioDuration(audioRow.audioUrl, audioRow.durationSec);
+        }
+        return undefined;
+      })
+      .catch(() => undefined);
   });
-  if (audioRow?.audioUrl) {
-    await stampInterviewAudioDuration(audioRow.audioUrl, audioRow.durationSec).catch(() => undefined);
-  }
 
   if ((status === "completed" || status === "expired") && !alreadyDone) {
     after(() => {
