@@ -10,6 +10,13 @@ import { Spinner } from "@/components/ui/spinner";
 import { Textarea } from "@/components/ui/textarea";
 import { useToast } from "@/components/ui/toast";
 
+function lines(value: string) {
+  return value
+    .split("\n")
+    .map((item) => item.trim())
+    .filter(Boolean);
+}
+
 const nextSteps = [
   { n: "1", title: "Draft the JD", body: "The brief becomes a role you can edit." },
   { n: "2", title: "Review and save", body: "Fix title, pay, must-haves, and dealbreakers." },
@@ -29,6 +36,7 @@ export function BuilderForm() {
   const [place, setPlace] = useState<PlacePick | null>(null);
   const [workMode, setWorkMode] = useState<(typeof WORK_MODES)[number]["value"] | "">("");
   const [experienceYears, setExperienceYears] = useState("");
+  const [redFlags, setRedFlags] = useState("");
   const [pending, setPending] = useState(false);
   const { toast } = useToast();
   const years = Number(experienceYears);
@@ -46,6 +54,7 @@ export function BuilderForm() {
         location: location.trim(),
         workMode,
         experienceYears: years,
+        redFlags: lines(redFlags),
       }),
     });
     const body = (await res.json().catch(() => null)) as { role?: { id?: string }; error?: string } | null;
@@ -138,6 +147,17 @@ export function BuilderForm() {
               </span>
             </label>
           </div>
+          <label className="flex flex-col gap-2 text-[18px] font-medium leading-7">
+            Dealbreakers
+            <span className="text-[16px] font-normal leading-6 text-secondary">Optional, one per line</span>
+            <Textarea
+              className="min-h-36 bg-bg"
+              value={redFlags}
+              onChange={(event) => setRedFlags(event.target.value)}
+              disabled={pending}
+              placeholder="What would rule someone out"
+            />
+          </label>
         </div>
 
         <div className="mt-6 flex flex-wrap items-center justify-between gap-3 border-t border-border pt-6">
