@@ -62,7 +62,9 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
         path.startsWith("/api/health") ||
         path.startsWith("/api/apply") ||
         path.startsWith("/api/benchmark") ||
-        path.startsWith("/api/realtime")
+        path.startsWith("/api/realtime") ||
+        path === "/api/linkedin/callback" ||
+        path.startsWith("/api/webhooks/unipile")
       ) {
         return true;
       }

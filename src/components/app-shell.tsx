@@ -9,6 +9,7 @@ import { Wordmark } from "@/components/wordmark";
 const nav = [
   { href: "/", label: "Desk" },
   { href: "/roles/new", label: "New role" },
+  { href: "/settings/linkedin", label: "LinkedIn" },
 ];
 
 export function AppShell({

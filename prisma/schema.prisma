@@ -35,33 +35,110 @@ enum InterviewStatus {
 }
 
 enum LinkedInAccountStatus {
+  pending
+  running
+  disconnected
+  errored
+  partial
+  degraded
+  removed
+  // legacy values kept for rows created before the Unipile foundation migration
   recorded
   inactive
 }
 
 model User {
-  id               String            @id @default(cuid())
-  email            String            @unique
-  name             String
-  passwordHash     String
-  createdAt        DateTime          @default(now())
-  roles            Role[]
-  linkedinAccounts LinkedInAccount[]
+  id                 String            @id @default(cuid())
+  email              String            @unique
+  name               String
+  passwordHash       String
+  createdAt          DateTime          @default(now())
+  roles              Role[]
+  linkedinAccounts   LinkedInAccount[]
+  linkedInAuthStates LinkedInAuthState[]
 }
 
 model LinkedInAccount {
-  id               String                @id @default(cuid())
-  ownerId          String
-  owner            User                  @relation(fields: [ownerId], references: [id], onDelete: Cascade)
-  displayName      String
-  profileUrl       String
-  linkedinMemberId String?               @unique
-  status           LinkedInAccountStatus @default(recorded)
-  createdAt        DateTime              @default(now())
-  updatedAt        DateTime              @updatedAt
+  id                String                @id @default(cuid())
+  ownerId           String?
+  owner             User?                 @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  claimedViaStateId String?               @unique
+  unipileAccountId  String?               @unique
+  provider          String                @default("linkedin")
+  displayName       String
+  profileUrl        String?
+  linkedinMemberId  String?               @unique
+  status            LinkedInAccountStatus @default(pending)
+  productsJson      Json?
+  requestedProducts Json?
+  authMethodsJson   Json?
+  connectionMethod  String                @default("hosted_auth")
+  isLocked          Boolean               @default(false)
+  lastError         String?
+  lastEventAt       DateTime?
+  connectedAt       DateTime?
+  lastSyncedAt      DateTime?
+  pausedAt          DateTime?
+  pauseReason       String?
+  disconnectedAt    DateTime?
+  createdAt         DateTime              @default(now())
+  updatedAt         DateTime              @updatedAt
+
+  usage  LinkedInAccountUsage[]
+  events LinkedInWebhookEvent[]
 
   @@index([ownerId])
+  @@index([ownerId, status])
   @@map("linkedin_accounts")
+}
+
+model LinkedInAuthState {
+  id               String    @id @default(cuid())
+  nonceHash        String    @unique
+  ownerId          String
+  owner            User      @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  kind             String
+  targetAccountId  String?
+  expiresAt        DateTime
+  consumedAt       DateTime?
+  consumedBy       String?
+  claimedAccountId String?   @unique
+  createdAt        DateTime  @default(now())
+
+  @@index([ownerId, expiresAt])
+  @@index([expiresAt])
+}
+
+model LinkedInAccountUsage {
+  id                String          @id @default(cuid())
+  accountId         String
+  account           LinkedInAccount @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  operationType     String
+  usageDate         DateTime        @db.Date
+  operationCount    Int             @default(0)
+  lastOperationAt   DateTime?
+  lastRateLimitJson Json?
+
+  @@unique([accountId, operationType, usageDate])
+  @@index([accountId, usageDate])
+}
+
+model LinkedInWebhookEvent {
+  id                String           @id @default(cuid())
+  externalEventId   String           @unique
+  eventType         String
+  accountId         String?
+  linkedInAccountId String?
+  linkedInAccount   LinkedInAccount? @relation(fields: [linkedInAccountId], references: [id], onDelete: SetNull)
+  payloadJson       Json
+  signatureOk       Boolean          @default(false)
+  processingStatus  String           @default("received")
+  error             String?
+  receivedAt        DateTime         @default(now())
+  processedAt       DateTime?
+
+  @@index([eventType, receivedAt])
+  @@index([linkedInAccountId, receivedAt])
 }
 
 model Role {
@@ -197,5 +274,12 @@ model AuditLog {
   actor     String
   action    String
   entity    String
+  actorId   String?
+  actorType String   @default("user")
+  entityId  String?
+  metaJson  Json?
   createdAt DateTime @default(now())
+
+  @@index([entity, entityId])
+  @@index([createdAt])
 }
