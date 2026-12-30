@@ -2,11 +2,15 @@
 
 import { Pause, Play, X } from "lucide-react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { FilterSelect } from "@/components/ui/filter-select";
+import { Input } from "@/components/ui/input";
 import { Panel } from "@/components/ui/panel";
-import type { ShortlistRow } from "@/lib/shortlist-query";
+import { Textarea } from "@/components/ui/textarea";
+import { useToast } from "@/components/ui/toast";
+import { compareHiringRank, type ShortlistRow } from "@/lib/shortlist-rank";
 
 type SortKey = "score" | "name" | "ended";
 
@@ -19,14 +23,11 @@ const SORT_OPTIONS = [
 function compareRows(left: ShortlistRow, right: ShortlistRow, sort: SortKey) {
   if (sort === "name") return left.name.localeCompare(right.name);
   if (sort === "ended") return (right.endedAt ?? "").localeCompare(left.endedAt ?? "");
-  const leftScore = left.totalScore ?? -1;
-  const rightScore = right.totalScore ?? -1;
-  if (rightScore !== leftScore) return rightScore - leftScore;
-  return left.name.localeCompare(right.name);
+  return compareHiringRank(left, right);
 }
 
 function scoreRanks(rows: ShortlistRow[]) {
-  const ordered = [...rows].sort((left, right) => compareRows(left, right, "score"));
+  const ordered = [...rows].sort(compareHiringRank);
   return new Map(ordered.map((row, index) => [row.sessionId, index + 1]));
 }
 
@@ -119,10 +120,16 @@ export function ShortlistBoard({
   rows: ShortlistRow[];
   reviewRows?: ShortlistRow[];
 }) {
+  const router = useRouter();
+  const { toast } = useToast();
   const [sort, setSort] = useState<SortKey>("score");
   const [playingId, setPlayingId] = useState<string | null>(null);
   const [flagRow, setFlagRow] = useState<ShortlistRow | null>(null);
   const [highlightRow, setHighlightRow] = useState<ShortlistRow | null>(null);
+  const [reviewRow, setReviewRow] = useState<ShortlistRow | null>(null);
+  const [reviewRank, setReviewRank] = useState("");
+  const [reviewNote, setReviewNote] = useState("");
+  const [reviewPending, setReviewPending] = useState(false);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const stopAtRef = useRef(0);
   const ranked = useMemo(() => [...rows].sort((a, b) => compareRows(a, b, sort)), [rows, sort]);
@@ -154,6 +161,37 @@ export function ShortlistBoard({
   function closeHighlight() {
     stopPlayback();
     setHighlightRow(null);
+  }
+
+  function openReview(row: ShortlistRow) {
+    setReviewRow(row);
+    setReviewRank(row.managerRank != null ? String(row.managerRank) : "");
+    setReviewNote(row.managerNote);
+  }
+
+  async function saveReview() {
+    if (!reviewRow) return;
+    const trimmed = reviewRank.trim();
+    const parsedRank = trimmed ? Number(trimmed) : null;
+    if (trimmed && (parsedRank == null || !Number.isInteger(parsedRank) || parsedRank < 1 || parsedRank > 99)) {
+      toast("Enter a rank from 1 to 99, or leave it blank", "error");
+      return;
+    }
+    const managerRank = parsedRank;
+    setReviewPending(true);
+    const response = await fetch(`/api/interviews/${reviewRow.sessionId}/review`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ managerRank, managerNote: reviewNote }),
+    });
+    setReviewPending(false);
+    if (!response.ok) {
+      toast("Could not save review", "error");
+      return;
+    }
+    toast("Review saved");
+    setReviewRow(null);
+    router.refresh();
   }
 
   async function toggleHighlight(row: ShortlistRow) {
@@ -250,9 +288,9 @@ export function ShortlistBoard({
               </thead>
               <tbody>
                 {ranked.map((row) => (
-                  <tr key={row.sessionId} className="h-16 border-t border-border hover:bg-bg">
-                    <td className="px-4 text-[16px] tabular-nums leading-6 text-secondary">{ranks.get(row.sessionId)}</td>
-                    <td className="px-4">
+                  <tr key={row.sessionId} className="border-t border-border hover:bg-bg">
+                    <td className="px-4 py-3 text-[16px] tabular-nums leading-6 text-secondary">{ranks.get(row.sessionId)}</td>
+                    <td className="px-4 py-3">
                       <Link
                         href={`/roles/${roleId}/scorecards/${row.sessionId}`}
                         className="block truncate text-[16px] font-medium leading-6 hover:text-accent"
@@ -260,14 +298,24 @@ export function ShortlistBoard({
                         {row.name}
                       </Link>
                       <p className="truncate text-[14px] leading-5 text-secondary">{row.email}</p>
+                      {row.managerNote ? (
+                        <p className="truncate text-[14px] leading-5 text-secondary">{row.managerNote}</p>
+                      ) : null}
+                      <button
+                        type="button"
+                        onClick={() => openReview(row)}
+                        className="mt-1 cursor-pointer text-[14px] font-medium leading-5 text-accent hover:underline"
+                      >
+                        Review
+                      </button>
                     </td>
-                    <td className="px-4 text-right">
+                    <td className="px-4 py-3 text-right">
                       <ScoreBadge score={row.totalScore} />
                     </td>
-                    <td className="px-4">
+                    <td className="px-4 py-3">
                       <FlagCell flags={row.redFlags} onOpen={() => setFlagRow(row)} />
                     </td>
-                    <td className="px-4">
+                    <td className="px-4 py-3">
                       {row.quote ? (
                         <button
                           type="button"
@@ -299,6 +347,16 @@ export function ShortlistBoard({
                       {row.name}
                     </Link>
                     <p className="truncate text-[14px] leading-5 text-secondary">{row.email}</p>
+                    {row.managerNote ? (
+                      <p className="mt-1 text-[14px] leading-5 text-secondary">{row.managerNote}</p>
+                    ) : null}
+                    <button
+                      type="button"
+                      onClick={() => openReview(row)}
+                      className="mt-1 cursor-pointer text-[14px] font-medium leading-5 text-accent hover:underline"
+                    >
+                      Review
+                    </button>
                   </div>
                   <ScoreBadge score={row.totalScore} />
                 </div>
@@ -365,6 +423,39 @@ export function ShortlistBoard({
               </li>
             ))}
           </ul>
+        </Modal>
+      ) : null}
+
+      {reviewRow ? (
+        <Modal title={`${reviewRow.name} review`} onClose={() => setReviewRow(null)}>
+          <p className="text-[16px] leading-6 text-secondary">
+            AI score stays as it is. Your rank and note decide the shortlist order.
+          </p>
+          <label className="mt-4 flex flex-col gap-2 text-[16px] font-medium leading-6">
+            Rank
+            <Input
+              inputMode="numeric"
+              value={reviewRank}
+              onChange={(event) => setReviewRank(event.target.value)}
+              placeholder="Leave blank to use the AI score"
+            />
+          </label>
+          <label className="mt-4 flex flex-col gap-2 text-[16px] font-medium leading-6">
+            Note
+            <Textarea
+              value={reviewNote}
+              onChange={(event) => setReviewNote(event.target.value)}
+              maxLength={400}
+            />
+          </label>
+          <div className="mt-5 flex flex-wrap gap-3">
+            <Button disabled={reviewPending} onClick={() => void saveReview()}>
+              {reviewPending ? "Saving" : "Save review"}
+            </Button>
+            <Button variant="secondary" disabled={reviewPending} onClick={() => setReviewRow(null)}>
+              Cancel
+            </Button>
+          </div>
         </Modal>
       ) : null}
 

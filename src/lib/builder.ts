@@ -585,6 +585,9 @@ const rubricSchema = z.object({
 
 export const jdRequestSchema = z.object({
   need: z.string().trim().min(12).max(500),
+  location: z.string().trim().min(2).max(120),
+  workMode: z.enum(["remote", "hybrid", "onsite"]),
+  experienceYears: z.number().int().min(0).max(40),
   mustHaves: z.array(z.string().trim().min(8).max(240)).max(5).optional().default([]),
   redFlags: z.array(z.string().trim().min(8).max(240)).max(5).optional().default([]),
 });
@@ -713,7 +716,10 @@ export async function buildRoleJd(input: z.infer<typeof jdRequestSchema>): Promi
     },
     instructions: [
       "Draft one hiring job description and pay estimate from what the manager needs.",
+      "Use the manager location, work mode, and years of experience exactly. Do not change them.",
       "Include duties, stack or tools, experience, must-haves, and dealbreakers.",
+      "Write must-haves from the role brief. Each must-have must be specific to this role, checkable in a screen, and matched to the years given.",
+      "Do not use generic filler such as good communication or team player unless the brief itself requires that skill.",
       "If the manager already listed must-haves or dealbreakers, keep those points.",
       "Pay is always an estimate, never a verified market rate. sources should say AI estimate.",
       "Name the pay currency for this market: USD for the United States, PKR for Pakistan, and the local currency otherwise.",
@@ -730,11 +736,18 @@ export async function buildRoleJd(input: z.infer<typeof jdRequestSchema>): Promi
     jd.benchmark.baseMin = jd.benchmark.baseMax;
     jd.benchmark.baseMax = swap;
   }
+  jd.location = input.location;
+  jd.workMode = input.workMode;
+  jd.benchmark.workMode = input.workMode;
+  jd.benchmark.market = jd.benchmark.market || input.location;
+  if (!jd.experience.toLowerCase().includes(String(input.experienceYears))) {
+    jd.experience = `${input.experienceYears} years. ${jd.experience}`.slice(0, 240);
+  }
   jd.benchmark.currency = inferPayCurrency(jd.location, jd.benchmark.market, jd.benchmark.currency || "PKR");
   return jd;
 }
 
-export async function persistRoleJd(ownerId: string, need: string, jd: RoleJd) {
+export async function persistRoleJd(ownerId: string, need: string, jd: RoleJd, experienceYears?: number) {
   const slug = await uniqueSlug(jd.title);
   const workMode = jd.workMode as WorkMode;
   const role = await prisma.role.create({
@@ -758,6 +771,7 @@ export async function persistRoleJd(ownerId: string, need: string, jd: RoleJd) {
             experience: jd.experience,
             notesForReview: jd.notesForReview,
             market: jd.benchmark.market,
+            experienceYears: experienceYears ?? null,
           },
         },
       },

@@ -2,7 +2,9 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
+import { LocationSearch, type PlacePick } from "@/components/location-search";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { Panel } from "@/components/ui/panel";
 import { Spinner } from "@/components/ui/spinner";
 import { Textarea } from "@/components/ui/textarea";
@@ -17,27 +19,41 @@ function lines(value: string) {
 
 const nextSteps = [
   { n: "1", title: "Draft the JD", body: "The brief becomes a role you can edit." },
-  { n: "2", title: "Review and save", body: "Fix title, location, pay, must-haves, and dealbreakers." },
+  { n: "2", title: "Review and save", body: "Fix title, pay, must-haves, and dealbreakers." },
   { n: "3", title: "Build the pack", body: "Questions and scoring stay with that role." },
 ];
+
+const WORK_MODES = [
+  { value: "remote", label: "Remote" },
+  { value: "hybrid", label: "Hybrid" },
+  { value: "onsite", label: "Onsite" },
+] as const;
 
 export function BuilderForm() {
   const router = useRouter();
   const [need, setNeed] = useState("");
-  const [mustHaves, setMustHaves] = useState("");
+  const [location, setLocation] = useState("");
+  const [place, setPlace] = useState<PlacePick | null>(null);
+  const [workMode, setWorkMode] = useState<(typeof WORK_MODES)[number]["value"] | "">("");
+  const [experienceYears, setExperienceYears] = useState("");
   const [redFlags, setRedFlags] = useState("");
   const [pending, setPending] = useState(false);
   const { toast } = useToast();
-  const canDraft = need.trim().length >= 12;
+  const years = Number(experienceYears);
+  const yearsOk = experienceYears.trim() !== "" && Number.isInteger(years) && years >= 0 && years <= 40;
+  const canDraft = need.trim().length >= 12 && location.trim().length >= 2 && Boolean(workMode) && yearsOk;
 
   async function draftJd() {
+    if (!workMode || !yearsOk) return;
     setPending(true);
     const res = await fetch("/api/builder/jd", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         need: need.trim(),
-        mustHaves: lines(mustHaves),
+        location: location.trim(),
+        workMode,
+        experienceYears: years,
         redFlags: lines(redFlags),
       }),
     });
@@ -72,26 +88,65 @@ export function BuilderForm() {
             onChange={(event) => setNeed(event.target.value)}
             maxLength={500}
             disabled={pending}
-            placeholder="Role title, location, and work mode"
+            placeholder="What this person will do, and who they work with"
           />
         </label>
         <div className="mt-2 flex items-center justify-between gap-3 text-[16px] leading-6 text-secondary">
-          <p>A short brief is enough to draft the JD</p>
+          <p>A short brief is enough. Must-haves come from the JD.</p>
           <p className="tabular-nums">{need.trim().length}/500</p>
         </div>
 
-        <div className="mt-6 grid gap-5 md:grid-cols-2">
+        <div className="mt-6 grid gap-5">
           <label className="flex flex-col gap-2 text-[18px] font-medium leading-7">
-            Must-haves
-            <span className="text-[16px] font-normal leading-6 text-secondary">Optional, one per line</span>
-            <Textarea
-              className="min-h-36 bg-bg"
-              value={mustHaves}
-              onChange={(event) => setMustHaves(event.target.value)}
+            Location
+            <LocationSearch
+              value={location}
+              place={place}
               disabled={pending}
-              placeholder="Required skill or experience"
+              onChange={(next, nextPlace) => {
+                setLocation(next);
+                setPlace(nextPlace);
+              }}
             />
           </label>
+          <div className="grid gap-5 md:grid-cols-2">
+            <label className="flex flex-col gap-2 text-[18px] font-medium leading-7">
+              Work mode
+              <select
+                className="h-12 rounded-lg border border-border bg-surface px-4 text-[18px] leading-7"
+                value={workMode}
+                disabled={pending}
+                onChange={(event) =>
+                  setWorkMode(event.target.value as (typeof WORK_MODES)[number]["value"] | "")
+                }
+              >
+                <option value="">Select work mode</option>
+                {WORK_MODES.map((mode) => (
+                  <option key={mode.value} value={mode.value}>
+                    {mode.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="flex flex-col gap-2 text-[18px] font-medium leading-7">
+              Experience
+              <span className="flex items-center gap-3">
+                <Input
+                  className="bg-bg"
+                  type="number"
+                  inputMode="numeric"
+                  min={0}
+                  max={40}
+                  step={1}
+                  value={experienceYears}
+                  disabled={pending}
+                  placeholder="0"
+                  onChange={(event) => setExperienceYears(event.target.value)}
+                />
+                <span className="shrink-0 text-[16px] font-normal leading-6 text-secondary">years</span>
+              </span>
+            </label>
+          </div>
           <label className="flex flex-col gap-2 text-[18px] font-medium leading-7">
             Dealbreakers
             <span className="text-[16px] font-normal leading-6 text-secondary">Optional, one per line</span>
@@ -107,7 +162,9 @@ export function BuilderForm() {
 
         <div className="mt-6 flex flex-wrap items-center justify-between gap-3 border-t border-border pt-6">
           <p className="text-[16px] leading-6 text-secondary">
-            {canDraft ? "Ready to draft the JD" : "Write at least a short brief to continue"}
+            {canDraft
+              ? "Ready to draft the JD"
+              : "Add the brief, location, work mode, and years to continue"}
           </p>
           <Button className="w-full sm:w-auto" disabled={pending || !canDraft} onClick={() => void draftJd()}>
             {pending ? (

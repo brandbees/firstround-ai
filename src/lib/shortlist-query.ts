@@ -1,24 +1,9 @@
 import { englishCaption } from "@/lib/english-caption";
 import { sessionIsRankable, sessionOutcomeLabel } from "@/lib/interview-complete";
 import { prisma } from "@/lib/prisma";
+import type { ShortlistRow } from "@/lib/shortlist-rank";
 
-export type ShortlistRow = {
-  sessionId: string;
-  name: string;
-  email: string;
-  linkedinUrl: string | null;
-  status: string;
-  durationSec: number | null;
-  endedAt: string | null;
-  totalScore: number | null;
-  redFlags: string[];
-  summary: string;
-  quote: string;
-  hasAudio: boolean;
-  highlightStartSec: number;
-  highlightEndSec: number;
-  outcome: string;
-};
+export type { ShortlistRow };
 
 export type ShortlistPayload = {
   ranked: ShortlistRow[];
@@ -101,7 +86,13 @@ function toRow(row: {
   audioUrl: string | null;
   transcriptJson: unknown;
   candidate: { name: string; email: string; linkedinUrl: string | null };
-  score: { totalScore: number | null; redFlagsJson: unknown; highlightsJson: unknown } | null;
+  score: {
+    totalScore: number | null;
+    redFlagsJson: unknown;
+    highlightsJson: unknown;
+    managerRank: number | null;
+    managerNote: string | null;
+  } | null;
 }): ShortlistRow {
   const quote = asQuote(row.score?.highlightsJson);
   const window = highlightWindow(asTranscript(row.transcriptJson), quote, row.durationSec);
@@ -121,6 +112,8 @@ function toRow(row: {
     highlightStartSec: window.start,
     highlightEndSec: window.end,
     outcome: sessionOutcomeLabel(row),
+    managerRank: row.score?.managerRank ?? null,
+    managerNote: row.score?.managerNote?.trim() ?? "",
   };
 }
 
