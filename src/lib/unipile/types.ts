@@ -93,3 +93,87 @@ export function mapVendorStatus(value: string | null | undefined) {
   }
   return "errored" as const;
 }
+
+/** LinkedIn hides out-of-network names in search results ("LinkedIn Member"). */
+export function isMaskedName(name: string | null | undefined) {
+  if (!name) return true;
+  const value = name.trim().toLowerCase();
+  return value === "" || value === "linkedin member";
+}
+
+export type ProfileIdentity = {
+  name: string | null;
+  headline: string | null;
+  location: string | null;
+  publicIdentifier: string | null;
+};
+
+/** Reads identity fields from a full profile response (where the real name lives). */
+export function readProfileIdentity(raw: unknown): ProfileIdentity {
+  const record = asRecord(raw);
+  if (!record) return { name: null, headline: null, location: null, publicIdentifier: null };
+
+  const parts = [asString(record.first_name), asString(record.last_name)].filter(Boolean);
+  const locationRecord = asRecord(record.location);
+
+  return {
+    name: asString(record.display_name) ?? asString(record.name) ?? (parts.length ? parts.join(" ") : null),
+    headline: asString(record.headline) ?? asString(record.description),
+    location: asString(record.location) ?? asString(locationRecord?.name),
+    publicIdentifier: asString(record.public_identifier),
+  };
+}
+
+export type SearchUser = {
+  id: string;
+  name: string;
+  publicIdentifier: string | null;
+  profileUrl: string;
+  headline: string | null;
+  location: string | null;
+};
+
+/** Reads one person from a LinkedIn people-search result (defensive). */
+export function readSearchUser(raw: unknown): SearchUser | null {
+  const record = asRecord(raw);
+  const id = asString(record?.id);
+  if (!record || !id) return null;
+
+  const publicIdentifier = asString(record.public_identifier) ?? asString(record.publicIdentifier);
+  const profileUrl =
+    asString(record.profile_url) ??
+    asString(record.public_profile_url) ??
+    (publicIdentifier ? `https://www.linkedin.com/in/${publicIdentifier}` : "");
+  if (!profileUrl) return null;
+
+  const parts = [asString(record.first_name), asString(record.last_name)].filter(Boolean);
+  const name =
+    asString(record.name) ??
+    asString(record.display_name) ??
+    (parts.length ? parts.join(" ") : null) ??
+    asString(record.username) ??
+    "LinkedIn member";
+
+  const locationRecord = asRecord(record.location);
+  const location = asString(record.location) ?? asString(locationRecord?.name);
+
+  return {
+    id,
+    name,
+    publicIdentifier,
+    profileUrl,
+    headline: asString(record.headline),
+    location,
+  };
+}
+
+export type SearchPage = { users: SearchUser[]; cursor: string | null };
+
+/** Reads a paginated search response: `{ data: [...], cursor }`. */
+export function readSearchPage(raw: unknown): SearchPage {
+  const record = asRecord(raw);
+  const rows = Array.isArray(record?.data) ? record.data : [];
+  const users = rows.map(readSearchUser).filter((user): user is SearchUser => user !== null);
+  const cursor = asString(record?.cursor) ?? asString(record?.next_cursor) ?? null;
+  return { users, cursor };
+}

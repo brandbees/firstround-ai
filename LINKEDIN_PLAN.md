@@ -898,3 +898,20 @@ Calibration: one sprint ≈ 10 dev-days for this team and already contains voice
 - Tests: `tests/unipile.{signature,errors,types}.test.ts`, `tests/unipile.config.test.ts`, `tests/app-url.test.ts` — 27 passing.
 - Not built (still Phase 2/3): search, profile reading, invitations, messaging. `LINKEDIN_SEARCH_ENABLED` / `LINKEDIN_SEND_ENABLED` have no code path.
 
+**Revision 4 — Phase 2 built (2026-12-30).** Candidate sourcing through Unipile, still gated by `LINKEDIN_SEARCH_ENABLED` (default false in `.env.example`).
+
+- Schema: `LinkedInSearchRun` (keywords, cursor, pages, status) and `SourcedCandidate` (provider id, profile url, headline, location, profile snapshot, fit score + evidence, status new/kept/rejected), unique on `(roleId, providerUserId)`. Sourced people stay in their own table — the Sprint 1 `Candidate` model (email NOT NULL) is untouched; promotion to the interview pipeline is a Phase 3 decision.
+- Services: `src/lib/unipile/{search,profiles}.ts`, `src/lib/linkedin/{sourcing,store,fit}.ts`. Classic people search is paginated 10 per page; profiles are fetched with `_preview` sections (24h cache); fit scoring reuses the OpenAI JSON helper with must-haves, red flags and cited evidence.
+- Routes: `POST /api/linkedin/search`, `POST /api/linkedin/search/[runId]/next`, `POST /api/linkedin/candidates/[id]/fit`, `PATCH /api/linkedin/candidates/[id]`.
+- UI: `/roles/[id]/sourcing` — keywords + account picker, connection-degree filter, results table with Score / Keep / Reject / Open profile, and a Load more button while a cursor remains.
+- Live verified on the trial: search returned 10 people with a cursor, the same people were stored once, profile fetch + AI fit returned a score with evidence.
+- Spec notes: search rows expose `display_name` (not `name`) and `next_cursor`; `with_sections` must be sent as repeated query params, not a comma list; profile sections live under `specifics`.
+- Still not built (Phase 3): invitations and messaging (`LINKEDIN_SEND_ENABLED` has no code path).
+
+**Revision 5 — safety changes after a real LinkedIn restriction (2026-12-30).** The trial account was temporarily restricted by LinkedIn ("accessed an unusually high volume of LinkedIn profile data", auto-lifts next day). This is §D.5 happening in practice: LinkedIn's detection is independent of Unipile's limiter. Changes made:
+
+- Automatic name resolution after every search page is removed; names are resolved only on demand ("Load names", max 5 per click, 5 s apart).
+- Profile reads are capped at 20/day/account and search at 50/day/account (`LINKEDIN_DAILY_PROFILE_CAP`, `LINKEDIN_DAILY_SEARCH_CAP`), far below Unipile's 100/day defaults; over-cap returns 429 with a clear message.
+- Circuit breaker: an auth failure or 401 from Unipile auto-pauses the account (status `disconnected`, pauseReason `vendor`); vendor sync also pauses on `disconnected`/`errored`. The sourcing page blocks and shows the reason instead of retrying into a restriction.
+- Operational rule: after a restriction, wait for the lift, then reconnect with low volumes (5–10 profile reads/day for the first weeks).
+

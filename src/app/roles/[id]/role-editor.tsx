@@ -366,6 +366,9 @@ export function RoleEditor({
           <Button href={`/roles/${draft.id}/scorecards`} variant="secondary">
             Scorecards
           </Button>
+          <Button href={`/roles/${draft.id}/sourcing`} variant="secondary">
+            Sourcing
+          </Button>
           <Button href="/" variant="secondary">
             Back to desk
           </Button>

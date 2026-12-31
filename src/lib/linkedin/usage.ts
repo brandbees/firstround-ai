@@ -1,8 +1,20 @@
 import type { Prisma } from "@/generated/prisma/client";
 import { prisma } from "@/lib/prisma";
 
+export { dailyProfileCap, dailySearchCap } from "./caps";
+
 function utcDay(date = new Date()) {
   return new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()));
+}
+
+/** Today's counted operations for one account. */
+export async function countToday(accountId: string, operationType: string) {
+  const row = await prisma.linkedInAccountUsage.findUnique({
+    where: {
+      accountId_operationType_usageDate: { accountId, operationType, usageDate: utcDay() },
+    },
+  });
+  return row?.operationCount ?? 0;
 }
 
 /**

@@ -41,9 +41,14 @@ function localFields(vendor: VendorAccount) {
 
 /** Refreshes an existing local row from a fresh vendor snapshot. */
 export async function applyVendorSnapshot(localId: string, vendor: VendorAccount) {
+  const status = mapVendorStatus(vendor.status);
+  const pauseFromVendor = status === "disconnected" || status === "errored";
   return prisma.linkedInAccount.update({
     where: { id: localId },
-    data: localFields(vendor),
+    data: {
+      ...localFields(vendor),
+      ...(pauseFromVendor ? { pausedAt: new Date(), pauseReason: "vendor" } : {}),
+    },
   });
 }
 

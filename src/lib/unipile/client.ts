@@ -8,7 +8,7 @@ const MAX_ATTEMPTS = 3;
 export type UnipileRequest = {
   method?: "GET" | "POST" | "PATCH" | "DELETE";
   path: string;
-  query?: Record<string, string | number | undefined>;
+  query?: Record<string, string | number | undefined | (string | number)[]>;
   body?: unknown;
   /** Set to false for calls that must never be retried (e.g. invitations). */
   retry?: boolean;
@@ -49,7 +49,12 @@ export async function unipileFetch<T>(request: UnipileRequest): Promise<T> {
   const method = request.method ?? "GET";
   const url = new URL(`${unipileBaseUrl()}${request.path}`);
   for (const [key, value] of Object.entries(request.query ?? {})) {
-    if (value !== undefined) url.searchParams.set(key, String(value));
+    if (value === undefined) continue;
+    if (Array.isArray(value)) {
+      for (const item of value) url.searchParams.append(key, String(item));
+    } else {
+      url.searchParams.set(key, String(value));
+    }
   }
 
   const headers: Record<string, string> = {
